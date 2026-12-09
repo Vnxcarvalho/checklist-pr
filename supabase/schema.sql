@@ -2,8 +2,8 @@
 --
 -- Permissões (garantidas aqui, no banco; a tela só esconde o que já é proibido):
 --  - Cada pessoa vê só os PRs que subiu e os em que foi marcada como revisora.
---  - O autor edita, move e exclui o próprio PR, mas nunca o aprova.
---  - Só um revisor marcado no PR aprova (ou pede ajustes), e só mexendo no status.
+--  - O autor edita, move e exclui o próprio PR, mas nunca o aprova nem o reprova.
+--  - Só um revisor marcado no PR aprova, reprova ou pede ajustes, e só mexendo no status.
 
 -- ------------------------------------------------------------------ perfis
 -- lista de quem já entrou: usada para ligar o "@Nome" da mensagem do Chat a uma conta
@@ -48,7 +48,7 @@ create table if not exists public.prs (
   reviewers        text[] not null default '{}',   -- como veio do Chat: "Nome - cargo"
   reviewer_links   uuid[] not null default '{}',   -- conta de cada revisor acima (null = sem conta)
   reviewer_ids     uuid[] not null default '{}' check (cardinality(reviewer_ids) <= 20),
-  status           text not null default 'review' check (status in ('review', 'changes', 'approved', 'merged')),
+  status           text not null default 'review' constraint prs_status_check check (status in ('review', 'changes', 'approved', 'rejected', 'merged')),
   status_at        timestamptz,
   status_by        uuid,
   approved_by      uuid,
@@ -60,6 +60,11 @@ create table if not exists public.prs (
   -- o autor não pode se marcar como revisor do próprio PR
   constraint author_not_reviewer check (not (author_id = any (reviewer_ids)))
 );
+
+-- bancos criados antes do status "Reprovado": atualiza a lista de status permitidos
+alter table public.prs drop constraint if exists prs_status_check;
+alter table public.prs add constraint prs_status_check
+  check (status in ('review', 'changes', 'approved', 'rejected', 'merged'));
 
 create index if not exists prs_author_idx on public.prs (author_id);
 create index if not exists prs_reviewers_idx on public.prs using gin (reviewer_ids);
@@ -104,8 +109,8 @@ begin
   select p.name into my_name from public.profiles p where p.id = me;
 
   if tg_op = 'INSERT' then
-    if new.status = 'approved' then
-      raise exception 'Só os revisores marcados no PR podem aprovar.' using errcode = '42501';
+    if new.status in ('approved', 'rejected') then
+      raise exception 'Só os revisores marcados no PR podem aprovar ou reprovar.' using errcode = '42501';
     end if;
     new.author_id        := me;
     new.author_name      := coalesce(my_name, auth.jwt() ->> 'email', '');
@@ -121,12 +126,12 @@ begin
 
   -- UPDATE
   if me = old.author_id then
-    -- autor: muda tudo, menos o dono e a aprovação
+    -- autor: muda tudo, menos o dono e a decisão dos revisores (aprovar / reprovar)
     if new.author_id is distinct from old.author_id then
       raise exception 'O autor do PR não pode ser trocado.' using errcode = '42501';
     end if;
-    if new.status = 'approved' and old.status is distinct from 'approved' then
-      raise exception 'Só os revisores marcados no PR podem aprovar.' using errcode = '42501';
+    if new.status in ('approved', 'rejected') and new.status is distinct from old.status then
+      raise exception 'Só os revisores marcados no PR podem aprovar ou reprovar.' using errcode = '42501';
     end if;
     new.author_name      := old.author_name;
     new.author_email     := old.author_email;
@@ -142,7 +147,7 @@ begin
        (to_jsonb(old) - array['status', 'status_at', 'status_by', 'approved_by', 'approved_by_name', 'approved_at']) then
       raise exception 'Revisores só podem mudar o status do PR.' using errcode = '42501';
     end if;
-    if new.status not in ('review', 'changes', 'approved') then
+    if new.status not in ('review', 'changes', 'approved', 'rejected') then
       raise exception 'Só quem subiu o PR marca como concluído.' using errcode = '42501';
     end if;
     if new.status = 'approved' and old.status is distinct from 'approved' then

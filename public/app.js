@@ -7,6 +7,7 @@ const CATS = {
   review: { label: 'Aguardando revisão', color: '#8ab4f8' },
   changes: { label: 'Ajustes solicitados', color: '#fcad70' },
   approved: { label: 'Aprovados', color: '#81c995' },
+  rejected: { label: 'Reprovados', color: '#f28b82' },
   merged: { label: 'Concluídos', color: '#c58af9' },
 };
 const HOUR_H = 48;
@@ -78,7 +79,7 @@ const state = {
   cursor: startOfDay(new Date()),
   miniCursor: firstOfMonth(new Date()),
   prs: [],
-  filters: { review: true, changes: true, approved: true, merged: true, ...store.get('filters', {}) },
+  filters: { review: true, changes: true, approved: true, rejected: true, merged: true, ...store.get('filters', {}) },
   origin: { mine: true, toReview: true, ...store.get('origin', {}) },
   search: '',
   popId: null,
@@ -355,7 +356,7 @@ function renderStats() {
     <div class="stats">
       <div class="stats-range">${s.getDate()}${s.getMonth() !== end.getMonth() ? ' ' + ab(s) : ''} – ${end.getDate()} ${ab(end)} ${end.getFullYear()}</div>
       <p>${pl(inWeek.length, 'PR enviado', 'PRs enviados')}</p>
-      <p class="muted">${count('review')} aguardando · ${count('changes')} com ajustes · ${done} aprovados/concluídos</p>
+      <p class="muted">${count('review')} aguardando · ${count('changes')} com ajustes · ${done} aprovados/concluídos${count('rejected') ? ` · ${count('rejected')} reprovado${count('rejected') !== 1 ? 's' : ''}` : ''}</p>
       <div class="bar" title="${pct}% aprovados ou concluídos"><span style="width:${pct}%"></span></div>
       <p class="muted">${pct}% aprovados ou concluídos</p>
     </div>`;
@@ -463,6 +464,7 @@ function openPopover(id, anchor) {
     return `<span title="${esc(u ? `${r} · ${u.email}` : r)}">${esc(reviewerName(r))}${mark}</span>`;
   }).join(', ');
   const approved = (p.status === 'approved' || p.status === 'merged') && p.approvedByName;
+  const rejected = p.status === 'rejected' && (userByUid(p.statusBy) || { name: 'um revisor' });
   const pop = $('#popover');
   pop.innerHTML = `
     <div class="pop-tools">
@@ -482,6 +484,7 @@ function openPopover(id, anchor) {
     <div class="pop-row">${icon('repo')}<span>${esc(p.repo)}${p.number ? ` <b>!${p.number}</b>` : ''}${p.project ? ` <span class="muted">· ${esc(p.project)}</span>` : ''}</span></div>
     ${mine ? '' : `<div class="pop-row">${icon('person')}<span>Enviado por <b>${esc(p.authorName || '?')}</b></span></div>`}
     ${p.reviewers.length ? `<div class="pop-row">${icon('person')}<span>Revisores: ${reviewersHtml}</span></div>` : ''}
+    ${rejected ? `<div class="pop-row rejected-by">${icon('person')}<span>Reprovado por <b>${esc(rejected.name)}</b>${p.statusAt ? ` · ${fmtWhen(new Date(p.statusAt))}` : ''}</span></div>` : ''}
     ${approved ? `<div class="pop-row approved-by">${icon('person')}<span>Aprovado por <b>${esc(p.approvedByName)}</b>${p.approvedAt ? ` · ${fmtWhen(new Date(p.approvedAt))}` : ''}</span></div>` : ''}
     <div class="pop-row">${icon('link')}<a href="${esc(p.url)}" target="_blank" rel="noopener noreferrer" data-act="open" class="pop-link">${esc(p.url)}</a></div>
     <div class="status-row">
@@ -525,7 +528,10 @@ function closePopover() {
  */
 function statusBlock(p, status) {
   if (isAuthor(p)) {
-    return status === 'approved' && p.status !== 'approved' ? 'Só os revisores marcados no PR podem aprovar.' : null;
+    if (status === p.status) return null;
+    if (status === 'approved') return 'Só os revisores marcados no PR podem aprovar.';
+    if (status === 'rejected') return 'Só os revisores marcados no PR podem reprovar.';
+    return null;
   }
   if (isReviewer(p)) {
     return status === 'merged' ? 'Só quem subiu o PR marca como concluído.' : null;
@@ -561,9 +567,9 @@ function deletePR(p) {
   if (!isAuthor(p)) return toast('Só quem subiu o PR pode excluí-lo.', { type: 'error' });
   closePopover();
   db.deletePR(p).catch(failed);
-  // um PR aprovado não pode ser recriado pelo autor (o banco não deixa), então não há como desfazer
-  const canUndo = p.status !== 'approved';
-  toast(canUndo ? 'PR removido da agenda.' : 'PR aprovado removido da agenda.', {
+  // um PR aprovado ou reprovado não pode ser recriado pelo autor (o banco não deixa), então não há como desfazer
+  const canUndo = p.status !== 'approved' && p.status !== 'rejected';
+  toast(canUndo ? 'PR removido da agenda.' : `PR ${p.status === 'approved' ? 'aprovado' : 'reprovado'} removido da agenda.`, {
     action: canUndo ? 'Desfazer' : undefined, onAction: () => db.insertPR(p).catch(failed),
   });
 }
@@ -628,7 +634,7 @@ function openPrDialog(init = {}) {
   // o autor não aprova: "Aprovados" só aparece se o PR já estiver aprovado
   const status = init.status || 'review';
   $('#prStatus').innerHTML = Object.entries(CATS)
-    .filter(([k]) => k !== 'approved' || status === 'approved')
+    .filter(([k]) => (k !== 'approved' && k !== 'rejected') || status === k)
     .map(([k, c]) => `<option value="${k}">${c.label}</option>`).join('');
   f.status.value = status;
   $('#prModalTitle').textContent = existing ? 'Editar PR' : 'Subir PR';

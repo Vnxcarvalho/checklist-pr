@@ -8,7 +8,8 @@ Publicado na Vercel: https://pr-agenda-alan-carvalhos-projects-08d05c62.vercel.a
 - **Login com Google:** os PRs ficam salvos no Supabase (Postgres) e aparecem em qualquer computador.
 - **Subir PR:** cole a mensagem que você mandou no Google Chat. O site monta o PR no padrão sozinho.
 - **Revisores:** cada `@Nome` da mensagem é ligado à conta de quem já entrou no site. Só esses revisores
-  veem o PR junto com o autor, e **só eles podem aprová-lo**. O autor nunca aprova o próprio PR.
+  veem o PR junto com o autor, e **só eles podem aprová-lo ou reprová-lo**. O autor nunca aprova nem
+  reprova o próprio PR.
 
 ## Permissões
 
@@ -18,6 +19,7 @@ Publicado na Vercel: https://pr-agenda-alan-carvalhos-projects-08d05c62.vercel.a
 | Editar, mover, excluir | sim | não |
 | Aguardando revisão / Ajustes solicitados | sim | sim |
 | **Aprovado** | não | **sim** |
+| **Reprovado** | não | **sim** |
 | Concluído | sim | não |
 
 As regras ficam em `supabase/schema.sql` (RLS + um gatilho) e rodam no banco. A tela só esconde o que
@@ -88,7 +90,7 @@ https://dev.azure.com/AzureDevOps-BNE/Data%20Lake/_git/HiveControl/pullrequest/4
 ## Status (agendas)
 
 Cada status é uma agenda na lateral, que dá para mostrar ou esconder:
-**Aguardando revisão** · **Ajustes solicitados** · **Aprovados** · **Concluídos**.
+**Aguardando revisão** · **Ajustes solicitados** · **Aprovados** · **Reprovados** · **Concluídos**.
 Troque o status clicando no evento e escolhendo nos botões. No mesmo lugar dá para **copiar a
 mensagem no padrão** (para mandar de novo no Chat), editar, excluir e abrir o PR.
 
