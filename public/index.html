@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>PR Agenda</title>
+  <link rel="icon" href="icon.svg" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <button class="icon-btn" id="menuBtn" title="Menu principal" data-icon="menu"></button>
+    <div class="brand"><img src="icon.svg" alt="" /><span>PR Agenda</span></div>
+    <button class="pill-btn" id="todayBtn" title="Hoje (T)">Hoje</button>
+    <button class="icon-btn" id="prevBtn" title="Anterior (K)" data-icon="chevL"></button>
+    <button class="icon-btn" id="nextBtn" title="Próximo (J)" data-icon="chevR"></button>
+    <h1 id="periodTitle"></h1>
+    <div class="spacer"></div>
+    <div class="search" id="searchBox">
+      <button class="icon-btn" id="searchBtn" title="Pesquisar (/)" data-icon="search"></button>
+      <input id="searchInput" type="search" placeholder="Pesquisar título, repositório ou autor" />
+    </div>
+    <button class="icon-btn" id="syncBtn" title="Sincronizar agora (R)" data-icon="refresh"></button>
+    <button class="icon-btn" id="settingsBtn" title="Configurações" data-icon="settings"></button>
+    <div class="select-wrap">
+      <select id="viewSelect" class="pill-btn" title="Visualização">
+        <option value="day">Dia</option>
+        <option value="week">Semana</option>
+        <option value="month">Mês</option>
+      </select>
+    </div>
+    <div class="avatar" id="avatar" title=""></div>
+  </header>
+
+  <div class="layout" id="layout">
+    <aside class="sidebar">
+      <button class="create-btn" id="syncBtn2"><span data-icon="refresh"></span>Sincronizar</button>
+      <div class="mini-cal" id="miniCal"></div>
+      <section class="side-section">
+        <h3>Minhas agendas</h3>
+        <ul class="cal-list" id="calList"></ul>
+      </section>
+      <section class="side-section" id="stats"></section>
+      <div class="sync-status" id="syncStatus"></div>
+    </aside>
+    <main class="main">
+      <div class="cal-panel" id="calPanel"></div>
+    </main>
+  </div>
+
+  <div class="popover hidden" id="popover" role="dialog"></div>
+
+  <div class="modal-backdrop hidden" id="settingsModal">
+    <form class="modal" id="settingsForm">
+      <h2>Configurações</h2>
+      <label class="field">
+        <span>Token de acesso pessoal do GitHub</span>
+        <input type="password" name="token" autocomplete="off" placeholder="ghp_… ou github_pat_…" />
+        <small>Precisa de leitura em <b>Pull requests</b> e <b>Metadata</b> (fine-grained) ou escopo <code>repo</code> (classic).
+          <span class="web-only">Fica salvo só neste navegador.</span>
+          <span class="desktop-only">Fica guardado no Gerenciador de Credenciais do Windows.</span></small>
+      </label>
+      <label class="field">
+        <span>URL da API</span>
+        <input type="url" name="apiBase" placeholder="https://api.github.com" />
+        <small>Para GitHub Enterprise: <code>https://SEU_HOST/api/v3</code></small>
+      </label>
+      <label class="field">
+        <span>Filtro extra da busca (opcional)</span>
+        <input type="text" name="qualifier" placeholder="org:minha-empresa  ou  repo:org/repo" />
+      </label>
+      <label class="field">
+        <span>Sincronizar a cada (minutos)</span>
+        <input type="number" name="interval" min="1" max="120" />
+      </label>
+      <label class="check"><input type="checkbox" name="notify" /> Notificações <span class="web-only">do navegador</span><span class="desktop-only">do Windows</span></label>
+      <label class="check desktop-only"><input type="checkbox" name="autostart" /> Iniciar com o Windows (minimizado na bandeja)</label>
+      <label class="check"><input type="checkbox" name="demo" /> Modo demonstração (dados fictícios)</label>
+      <div class="modal-actions">
+        <button type="button" class="btn text" id="testNotifyBtn">Testar notificação</button>
+        <div class="spacer"></div>
+        <button type="button" class="btn text" id="cancelSettings">Cancelar</button>
+        <button type="submit" class="btn primary">Salvar</button>
+      </div>
+    </form>
+  </div>
+
+  <div class="toasts" id="toasts"></div>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>
