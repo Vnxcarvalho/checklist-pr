@@ -620,8 +620,7 @@ function openPrDialog(init = {}) {
   const t = new Date(init.time || Date.now());
   f.raw.value = init.raw || '';
   f.repo.value = init.repo || '';
-  f.tags.value = (init.tags || []).join(', ');
-  f.title.value = init.title || '';
+  f.title.value = tagsText(init) + (init.title || '');
   f.url.value = init.url || '';
   f.reviewers.value = (init.reviewers || []).join('; ');
   f.date.value = toDateInput(t);
@@ -658,8 +657,7 @@ function fillFromRaw() {
   const f = $('#prForm');
   const p = parseChatMessage(f.raw.value);
   f.repo.value = p.repo;
-  f.tags.value = p.tags.join(', ');
-  f.title.value = p.title;
+  f.title.value = tagsText(p) + p.title;
   f.url.value = p.url;
   f.reviewers.value = p.reviewers.join('; ');
 }
@@ -671,10 +669,7 @@ function readPrForm() {
   const t = new Date(y, m - 1, d, hh, mm);
   // aceita também "[BE][FEAT] - Título" digitado direto no campo de título
   const fromTitle = splitTags(f.title.value);
-  const tags = [...new Set([
-    ...f.tags.value.split(/[,;\s[\]]+/).map((s) => s.trim().toUpperCase()).filter(Boolean),
-    ...fromTitle.tags,
-  ])];
+  const tags = fromTitle.tags;
   const url = f.url.value.trim();
   const { number, project } = parseUrl(url);
   return {
