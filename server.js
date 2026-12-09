@@ -1,9 +1,9 @@
 // Servidor estático sem dependências: serve a pasta /public em http://localhost:5173
-const http = require('http');
-const fs = require('fs');
-const path = require('path');
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
 
-const root = path.join(__dirname, 'public');
+const root = path.join(import.meta.dirname, 'public');
 const port = Number(process.env.PORT) || 5173;
 const types = {
   '.html': 'text/html; charset=utf-8',
