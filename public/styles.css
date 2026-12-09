@@ -456,3 +456,20 @@ img.avatar { object-fit: cover; padding: 0; }
   background: var(--surface); color: var(--text); font: inherit; font-size: 12px;
 }
 .rejected-by svg.i { color: #f28b82; }
+
+/* ---------- Tipos de item (PR, Release de PRD, Requisição para o DBA) ---------- */
+.create-btn .caret { width: 20px; height: 20px; fill: currentColor; margin-left: -4px; }
+.create-menu { width: 240px; padding: 8px 0; }
+.cm-item {
+  display: flex; align-items: center; gap: 14px; width: 100%;
+  height: 40px; padding: 0 18px; border: 0; background: none;
+  color: var(--text); font: inherit; text-align: left; cursor: pointer;
+}
+.cm-item:hover, .cm-item:focus-visible { background: var(--hover); outline: none; }
+.cm-dot { width: 12px; height: 12px; border-radius: 3px; background: var(--k); flex: none; }
+.kind-badge {
+  display: inline-block; margin-right: 4px; padding: 0 5px; border-radius: 4px;
+  font-size: 10px; font-weight: 700; line-height: 15px; vertical-align: 1px;
+  background: var(--k); color: #202124;
+}
+.pop-kind { font-size: 12px; font-weight: 500; color: var(--k); margin-bottom: 2px; }

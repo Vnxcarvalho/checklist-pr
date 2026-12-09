@@ -32,14 +32,19 @@
 
   <div class="layout" id="layout">
     <aside class="sidebar">
-      <button class="create-btn" id="createBtn" title="Subir PR">
+      <button class="create-btn" id="createBtn" title="Criar" aria-haspopup="menu">
         <svg class="plus" viewBox="0 0 36 36" aria-hidden="true"><path fill="#34A853" d="M16 16v14h4V20z"/><path fill="#4285F4" d="M30 16H20l-4 4h14z"/><path fill="#FBBC05" d="M6 16v4h10l4-4z"/><path fill="#EA4335" d="M20 16V6h-4v14z"/></svg>
-        <span>Subir PR</span>
+        <span>Criar</span>
+        <svg class="caret" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10l5 5 5-5z"/></svg>
       </button>
       <div class="mini-cal" id="miniCal"></div>
       <section class="side-section">
         <h3>Mostrar</h3>
         <ul class="cal-list" id="originList"></ul>
+      </section>
+      <section class="side-section">
+        <h3>Tipo</h3>
+        <ul class="cal-list" id="kindList"></ul>
       </section>
       <section class="side-section">
         <h3>Status</h3>
@@ -53,6 +58,9 @@
   </div>
 
   <div class="popover hidden" id="popover" role="dialog"></div>
+
+  <!-- menu do botão "Criar" -->
+  <div class="popover create-menu hidden" id="createMenu" role="menu"></div>
 
   <!-- menu do perfil -->
   <div class="popover profile-menu hidden" id="profileMenu" role="menu"></div>
@@ -84,17 +92,17 @@
         <div class="pr-paste">
           <label class="field">
             <span>Cole aqui a mensagem que você mandou no Google Chat</span>
-            <textarea name="raw" rows="12" spellcheck="false" placeholder="Repositório&#10;&#10;FEAT/FIX - FE/BE - Título do PR&#10;&#10;https://dev.azure.com/.../pullrequest/00000&#10;&#10;@Nome do revisor"></textarea>
+            <textarea name="raw" rows="12" spellcheck="false"></textarea>
           </label>
           <small class="muted">Os campos ao lado se preenchem sozinhos. Confira e ajuste se precisar.</small>
         </div>
 
         <div class="pr-fields">
           <div class="pr-preview" id="prPreview"></div>
-          <label class="field"><span>Repositório</span><input name="repo" required spellcheck="false" /></label>
-          <label class="field"><span>Título</span><input name="title" required /></label>
-          <label class="field"><span>Link do PR</span><input name="url" type="url" required spellcheck="false" /></label>
-          <label class="field"><span>Revisores</span><input name="reviewers" placeholder="Nome - cargo; outro nome" /></label>
+          <label class="field"><span id="lblRepo">Repositório</span><input name="repo" required spellcheck="false" /></label>
+          <label class="field"><span id="lblTitle">Título</span><input name="title" required /></label>
+          <label class="field"><span id="lblUrl">Link do PR</span><input name="url" type="url" spellcheck="false" /></label>
+          <label class="field"><span id="lblReviewers">Revisores</span><input name="reviewers" placeholder="Nome - cargo; outro nome" /></label>
           <div class="reviewer-match" id="reviewerMatch"></div>
           <div class="pr-when">
             <label class="field"><span>Data</span><input type="date" name="date" required /></label>

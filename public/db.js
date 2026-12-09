@@ -87,6 +87,7 @@ const toPR = (r) => ({
   authorUid: r.author_id,
   authorName: r.author_name,
   authorEmail: r.author_email,
+  kind: r.kind || 'pr',
   repo: r.repo,
   tags: r.tags || [],
   title: r.title,
@@ -109,6 +110,7 @@ const toPR = (r) => ({
 
 /** Só os campos que o autor edita. Autor e aprovação o banco preenche sozinho. */
 const fromPR = (p) => ({
+  kind: p.kind || 'pr',
   repo: p.repo,
   tags: p.tags,
   title: p.title,

@@ -10,6 +10,28 @@ const CATS = {
   rejected: { label: 'Reprovados', color: '#f28b82' },
   merged: { label: 'Concluídos', color: '#c58af9' },
 };
+// tipos de item que dá para criar; todos seguem a mesma regra: só quem foi marcado aprova ou reprova
+const KINDS = {
+  pr: {
+    label: 'PRs', short: 'PR', create: 'Subir PR', edit: 'Editar PR', color: '#a8c7fa',
+    sent: 'PR enviado', updated: 'PR atualizado.', removed: 'PR removido da agenda.',
+    repo: 'Repositório', title: 'Título', url: 'Link do PR', urlRequired: true, reviewers: 'Revisores', open: 'Abrir PR',
+    placeholder: 'Repositório\n\nFEAT/FIX - FE/BE - Título do PR\n\nhttps://dev.azure.com/.../pullrequest/00000\n\n@Nome do revisor',
+  },
+  release: {
+    label: 'Releases de PRD', short: 'Release', create: 'Release de PRD', edit: 'Editar release de PRD', color: '#fdd663',
+    sent: 'Release de PRD enviada', updated: 'Release de PRD atualizada.', removed: 'Release de PRD removida da agenda.',
+    repo: 'Sistema / repositório', title: 'O que vai para produção', url: 'Link da release (opcional)', reviewers: 'Aprovadores', open: 'Abrir link',
+    placeholder: 'Sistema\n\nRelease 1.4.0 - o que vai para produção\n\nhttps://dev.azure.com/.../_release (opcional)\n\n@Nome de quem aprova',
+  },
+  dba: {
+    label: 'Requisições para o DBA', short: 'DBA', create: 'Requisição para o DBA', edit: 'Editar requisição para o DBA', color: '#78d9ec',
+    sent: 'Requisição para o DBA enviada', updated: 'Requisição atualizada.', removed: 'Requisição removida da agenda.',
+    repo: 'Banco / servidor', title: 'O que precisa ser feito', url: 'Link do chamado ou script (opcional)', reviewers: 'DBA responsável', open: 'Abrir link',
+    placeholder: 'Banco / servidor\n\nO que precisa ser feito (ex.: rodar script de índice)\n\nhttps://... chamado ou script (opcional)\n\n@Nome do DBA',
+  },
+};
+const kindOf = (p) => KINDS[p?.kind] || KINDS.pr;
 const HOUR_H = 48;
 const EVENT_MIN = 60;
 const SNAP = 15;
@@ -52,7 +74,8 @@ const toDateInput = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.
 const toTimeInput = (d) => `${pad(d.getHours())}:${pad(d.getMinutes())}`;
 const firstName = (s) => String(s || '').split(' ')[0];
 const tagsText = (p) => (p.tags?.length ? p.tags.map((t) => `[${t}]`).join('') + ' ' : '');
-const prRef = (p) => (p.number ? `!${p.number} ` : '');
+const prRef = (p) => (p.number && (p.kind || 'pr') === 'pr' ? `!${p.number} ` : '');
+const kindBadge = (p) => ((p.kind || 'pr') === 'pr' ? '' : `<span class="kind-badge" style="--k:${kindOf(p).color}">${kindOf(p).short}</span>`);
 function fmtWhen(d) {
   const today = new Date();
   const day = sameDay(d, today) ? 'hoje' : sameDay(d, addDays(today, -1)) ? 'ontem' : sameDay(d, addDays(today, 1)) ? 'amanhã'
@@ -81,6 +104,8 @@ const state = {
   prs: [],
   filters: { review: true, changes: true, approved: true, rejected: true, merged: true, ...store.get('filters', {}) },
   origin: { mine: true, toReview: true, ...store.get('origin', {}) },
+  kinds: { pr: true, release: true, dba: true, ...store.get('kinds', {}) },
+  editKind: 'pr', // tipo do item aberto no diálogo
   search: '',
   popId: null,
   editing: null,
@@ -161,7 +186,7 @@ function openProfileMenu() {
       ${avatarHtml(p, 'big')}
       <div><div class="pm-name">${esc(p.name)}</div><div class="muted">${esc(p.email)}</div></div>
     </div>
-    <p class="muted pm-info">${mine} PR${mine !== 1 ? 's' : ''} seu${mine !== 1 ? 's' : ''} · ${toReview} aguardando a sua revisão.<br>Salvos na sua conta Google.</p>
+    <p class="muted pm-info">${mine} ${mine !== 1 ? 'itens criados' : 'item criado'} por você · ${toReview} aguardando a sua revisão.<br>Salvos na sua conta Google.</p>
     <div class="pop-foot"><button class="btn text" data-act="logout">Sair</button></div>`;
   m.classList.remove('hidden');
   const r = $('#avatar').getBoundingClientRect();
@@ -169,6 +194,21 @@ function openProfileMenu() {
   m.style.left = `${Math.max(8, r.right - m.offsetWidth)}px`;
 }
 const closeProfileMenu = () => $('#profileMenu').classList.add('hidden');
+
+// menu do botão "Criar": PR, Release de PRD ou Requisição para o DBA
+function openCreateMenu() {
+  closePopover();
+  closeProfileMenu();
+  const m = $('#createMenu');
+  m.innerHTML = Object.entries(KINDS).map(([k, c]) =>
+    `<button class="cm-item" role="menuitem" data-kind="${k}"><span class="cm-dot" style="--k:${c.color}"></span>${c.create}</button>`).join('');
+  m.classList.remove('hidden');
+  const r = $('#createBtn').getBoundingClientRect();
+  m.style.top = `${r.bottom + 6}px`;
+  m.style.left = `${r.left}px`;
+  m.querySelector('button')?.focus();
+}
+const closeCreateMenu = () => $('#createMenu').classList.add('hidden');
 
 // ---------------------------------------------------------------- navegação
 function setCursor(d) {
@@ -200,6 +240,7 @@ function focusPR(id) {
   const p = findPR(id);
   if (!p) return;
   state.filters[p.status] = true;
+  state.kinds[p.kind || 'pr'] = true;
   setCursor(new Date(p.time));
   if (state.view === 'month') state.view = 'week';
   renderAll();
@@ -214,8 +255,9 @@ function visiblePRs() {
   const q = state.search.trim().toLowerCase();
   return state.prs.filter((p) =>
     state.filters[p.status] &&
+    state.kinds[p.kind || 'pr'] !== false &&
     ((state.origin.mine && isAuthor(p)) || (state.origin.toReview && isReviewer(p))) &&
-    (!q || `${p.title} ${p.repo} ${p.tags.join(' ')} ${p.reviewers.join(' ')} !${p.number}`.toLowerCase().includes(q)));
+    (!q || `${kindOf(p).create} ${p.title} ${p.repo} ${p.tags.join(' ')} ${p.reviewers.join(' ')} !${p.number}`.toLowerCase().includes(q)));
 }
 function byDay(list) {
   const m = new Map();
@@ -330,11 +372,18 @@ function renderCalList() {
       <span class="cb"></span><span class="cal-label">${label}</span><span class="cal-count">${n || ''}</span>
     </label></li>`;
   $('#originList').innerHTML =
-    item('mine', 'PRs que eu subi', mine, '#a8c7fa', `${mine} PR${mine !== 1 ? 's' : ''}`) +
+    item('mine', 'Criados por mim', mine, '#a8c7fa', `${mine} ${mine !== 1 ? 'itens' : 'item'}`) +
     item('toReview', 'Para eu revisar', toReview, '#f28b82', `${toReview} aguardando a sua revisão`);
+  $('#kindList').innerHTML = Object.entries(KINDS).map(([k, c]) => {
+    const n = state.prs.filter((p) => (p.kind || 'pr') === k).length;
+    return `<li><label class="cal-item" style="--c:${c.color}" title="${n} ${n !== 1 ? 'itens' : 'item'}">
+      <input type="checkbox" data-kind="${k}" ${state.kinds[k] ? 'checked' : ''}>
+      <span class="cb"></span><span class="cal-label">${c.label}</span><span class="cal-count">${n || ''}</span>
+    </label></li>`;
+  }).join('');
   $('#calList').innerHTML = Object.entries(CATS).map(([k, c]) => {
     const n = state.prs.filter((p) => p.status === k).length;
-    return `<li><label class="cal-item" style="--c:${c.color}" title="${n} PR${n !== 1 ? 's' : ''}">
+    return `<li><label class="cal-item" style="--c:${c.color}" title="${n} ${n !== 1 ? 'itens' : 'item'}">
       <input type="checkbox" data-cat="${k}" ${state.filters[k] ? 'checked' : ''}>
       <span class="cb"></span><span class="cal-label">${c.label}</span><span class="cal-count">${n || ''}</span>
     </label></li>`;
@@ -355,7 +404,9 @@ function renderStats() {
     <h3>Estatísticas da semana</h3>
     <div class="stats">
       <div class="stats-range">${s.getDate()}${s.getMonth() !== end.getMonth() ? ' ' + ab(s) : ''} – ${end.getDate()} ${ab(end)} ${end.getFullYear()}</div>
-      <p>${pl(inWeek.length, 'PR enviado', 'PRs enviados')}</p>
+      <p>${pl(inWeek.length, 'item enviado', 'itens enviados')}</p>
+      ${inWeek.length ? `<p class="muted">${Object.entries(KINDS).map(([k, c]) => [inWeek.filter((p) => (p.kind || 'pr') === k).length, c.short])
+        .filter(([n]) => n).map(([n, short]) => `${n} ${short}`).join(' · ')}</p>` : ''}
       <p class="muted">${count('review')} aguardando · ${count('changes')} com ajustes · ${done} aprovados/concluídos${count('rejected') ? ` · ${count('rejected')} reprovado${count('rejected') !== 1 ? 's' : ''}` : ''}</p>
       <div class="bar" title="${pct}% aprovados ou concluídos"><span style="width:${pct}%"></span></div>
       <p class="muted">${pct}% aprovados ou concluídos</p>
@@ -375,8 +426,8 @@ function eventHtml(e) {
   const label = `${prRef(p)}${p.title}`;
   return `<div class="ev ${p.status === 'merged' ? 'seen' : 'unseen'}${isAuthor(p) ? ' draggable' : ' to-review'}${state.popId === p.id ? ' active' : ''}" data-id="${esc(p.id)}"
     style="--c:${CATS[p.status].color};top:${top}px;height:${h}px;left:calc(${e.col * w}% + 1px);width:calc(${w}% - 5px)"
-    title="${esc(tagsText(p) + label)}">
-    <div class="ev-title">${esc(label)}</div>
+    title="${esc(((p.kind || 'pr') === 'pr' ? '' : kindOf(p).create + ': ') + tagsText(p) + label)}">
+    <div class="ev-title">${kindBadge(p)}${esc(label)}</div>
     <div class="ev-sub"><span class="ev-time">${fmtTime(new Date(p.time))}</span> · ${isAuthor(p) ? '' : esc(firstName(p.authorName)) + ' · '}${esc(p.repo)}${p.tags.length ? ' · ' + esc(p.tags.join(' ')) : ''}</div>
   </div>`;
 }
@@ -421,7 +472,7 @@ function renderTimeGrid(days) {
 function chipHtml(p) {
   return `<div class="chip ${p.status === 'merged' ? 'seen' : 'unseen'}" data-id="${esc(p.id)}" style="--c:${CATS[p.status].color}" title="${esc(tagsText(p) + prRef(p) + p.title)}">
     <span class="chip-dot"></span><span class="chip-time">${fmtTime(new Date(p.time))}</span>
-    <span class="chip-title">${esc(prRef(p) + p.title)}</span></div>`;
+    <span class="chip-title">${kindBadge(p)}${esc(prRef(p) + p.title)}</span></div>`;
 }
 
 function renderMonth() {
@@ -457,10 +508,11 @@ function openPopover(id, anchor) {
   state.popId = id;
   const d = new Date(p.time);
   const mine = isAuthor(p);
+  const K = kindOf(p);
   const links = p.reviewerLinks || [];
   const reviewersHtml = p.reviewers.map((r, i) => {
     const u = links[i] && userByUid(links[i]);
-    const mark = links[i] ? '' : mine ? ' <span class="warn" title="Sem conta ligada: essa pessoa não consegue ver nem aprovar o PR. Edite o PR para ligar.">(sem conta)</span>' : '';
+    const mark = links[i] ? '' : mine ? ' <span class="warn" title="Sem conta ligada: essa pessoa não consegue ver nem aprovar. Edite para ligar.">(sem conta)</span>' : '';
     return `<span title="${esc(u ? `${r} · ${u.email}` : r)}">${esc(reviewerName(r))}${mark}</span>`;
   }).join(', ');
   const approved = (p.status === 'approved' || p.status === 'merged') && p.approvedByName;
@@ -476,6 +528,7 @@ function openPopover(id, anchor) {
     <div class="pop-main">
       <span class="pop-sq" style="background:${CATS[p.status].color}"></span>
       <div>
+        <div class="pop-kind" style="--k:${K.color}">${K.create}</div>
         ${p.tags.length ? `<div class="pop-tags">${p.tags.map((t) => `<span class="tag-chip">${esc(t)}</span>`).join('')}</div>` : ''}
         <div class="pop-title">${esc(p.title)}</div>
         <div class="pop-when">Enviado ${DOW_LONG[d.getDay()]}, ${d.getDate()} de ${MONTHS[d.getMonth()]} · ${fmtTime(d)}</div>
@@ -483,10 +536,10 @@ function openPopover(id, anchor) {
     </div>
     <div class="pop-row">${icon('repo')}<span>${esc(p.repo)}${p.number ? ` <b>!${p.number}</b>` : ''}${p.project ? ` <span class="muted">· ${esc(p.project)}</span>` : ''}</span></div>
     ${mine ? '' : `<div class="pop-row">${icon('person')}<span>Enviado por <b>${esc(p.authorName || '?')}</b></span></div>`}
-    ${p.reviewers.length ? `<div class="pop-row">${icon('person')}<span>Revisores: ${reviewersHtml}</span></div>` : ''}
+    ${p.reviewers.length ? `<div class="pop-row">${icon('person')}<span>${K.reviewers}: ${reviewersHtml}</span></div>` : ''}
     ${rejected ? `<div class="pop-row rejected-by">${icon('person')}<span>Reprovado por <b>${esc(rejected.name)}</b>${p.statusAt ? ` · ${fmtWhen(new Date(p.statusAt))}` : ''}</span></div>` : ''}
     ${approved ? `<div class="pop-row approved-by">${icon('person')}<span>Aprovado por <b>${esc(p.approvedByName)}</b>${p.approvedAt ? ` · ${fmtWhen(new Date(p.approvedAt))}` : ''}</span></div>` : ''}
-    <div class="pop-row">${icon('link')}<a href="${esc(p.url)}" target="_blank" rel="noopener noreferrer" data-act="open" class="pop-link">${esc(p.url)}</a></div>
+    ${p.url ? `<div class="pop-row">${icon('link')}<a href="${esc(p.url)}" target="_blank" rel="noopener noreferrer" data-act="open" class="pop-link">${esc(p.url)}</a></div>` : ''}
     <div class="status-row">
       ${Object.entries(CATS).map(([k, c]) => {
         const why = statusBlock(p, k);
@@ -496,7 +549,7 @@ function openPopover(id, anchor) {
     </div>
     <div class="pop-foot">
       <button class="btn text" data-act="copy">Copiar mensagem</button>
-      <a class="btn primary" href="${esc(p.url)}" target="_blank" rel="noopener noreferrer" data-act="open">Abrir PR</a>
+      ${p.url ? `<a class="btn primary" href="${esc(p.url)}" target="_blank" rel="noopener noreferrer" data-act="open">${K.open}</a>` : ''}
     </div>`;
   pop.classList.remove('hidden');
   positionPopover(anchor);
@@ -529,14 +582,14 @@ function closePopover() {
 function statusBlock(p, status) {
   if (isAuthor(p)) {
     if (status === p.status) return null;
-    if (status === 'approved') return 'Só os revisores marcados no PR podem aprovar.';
-    if (status === 'rejected') return 'Só os revisores marcados no PR podem reprovar.';
+    if (status === 'approved') return 'Só quem foi marcado para revisar pode aprovar.';
+    if (status === 'rejected') return 'Só quem foi marcado para revisar pode reprovar.';
     return null;
   }
   if (isReviewer(p)) {
-    return status === 'merged' ? 'Só quem subiu o PR marca como concluído.' : null;
+    return status === 'merged' ? 'Só quem criou marca como concluído.' : null;
   }
-  return 'Você não está neste PR.';
+  return 'Você não está marcado neste item.';
 }
 
 function setStatus(p, status) {
@@ -564,12 +617,12 @@ async function copyMessage(p) {
 }
 
 function deletePR(p) {
-  if (!isAuthor(p)) return toast('Só quem subiu o PR pode excluí-lo.', { type: 'error' });
+  if (!isAuthor(p)) return toast('Só quem criou pode excluir.', { type: 'error' });
   closePopover();
   db.deletePR(p).catch(failed);
   // um PR aprovado ou reprovado não pode ser recriado pelo autor (o banco não deixa), então não há como desfazer
   const canUndo = p.status !== 'approved' && p.status !== 'rejected';
-  toast(canUndo ? 'PR removido da agenda.' : `PR ${p.status === 'approved' ? 'aprovado' : 'reprovado'} removido da agenda.`, {
+  toast(kindOf(p).removed, {
     action: canUndo ? 'Desfazer' : undefined, onAction: () => db.insertPR(p).catch(failed),
   });
 }
@@ -611,7 +664,7 @@ function renderReviewerMatch() {
       </label>`;
     }).join('')}
     ${reviewers.some((r) => !reviewerUid(r))
-      ? '<small class="muted">Quem está "sem conta" não vê nem aprova o PR. A pessoa precisa entrar no site uma vez para aparecer na lista.</small>'
+      ? '<small class="muted">Quem está "sem conta" não vê nem aprova. A pessoa precisa entrar no site uma vez para aparecer na lista.</small>'
       : ''}`;
 }
 
@@ -620,8 +673,15 @@ function openPrDialog(init = {}) {
   closeProfileMenu();
   const f = $('#prForm');
   const existing = init.id ? findPR(init.id) : null;
-  if (existing && !isAuthor(existing)) return toast('Só quem subiu o PR pode editá-lo.', { type: 'error' });
+  if (existing && !isAuthor(existing)) return toast('Só quem criou pode editar.', { type: 'error' });
   state.editing = existing ? existing.id : null;
+  state.editKind = KINDS[init.kind] ? init.kind : 'pr';
+  const K = KINDS[state.editKind];
+  $('#lblRepo').textContent = K.repo;
+  $('#lblTitle').textContent = K.title;
+  $('#lblUrl').textContent = K.url;
+  $('#lblReviewers').textContent = K.reviewers;
+  f.raw.placeholder = K.placeholder;
   state.reviewerPick = new Map((existing?.reviewers || []).map((r, i) => [r, existing.reviewerLinks?.[i] || '']));
   const t = new Date(init.time || Date.now());
   f.raw.value = init.raw || '';
@@ -637,8 +697,8 @@ function openPrDialog(init = {}) {
     .filter(([k]) => (k !== 'approved' && k !== 'rejected') || status === k)
     .map(([k, c]) => `<option value="${k}">${c.label}</option>`).join('');
   f.status.value = status;
-  $('#prModalTitle').textContent = existing ? 'Editar PR' : 'Subir PR';
-  $('#prSave').textContent = existing ? 'Salvar' : 'Subir PR';
+  $('#prModalTitle').textContent = existing ? K.edit : K.create;
+  $('#prSave').textContent = existing ? 'Salvar' : 'Enviar';
   $('#prDelete').classList.toggle('hidden', !existing);
   setPrError(null);
   if (init.raw && !existing) fillFromRaw();
@@ -677,8 +737,10 @@ function readPrForm() {
   const fromTitle = splitTags(f.title.value);
   const tags = fromTitle.tags;
   const url = f.url.value.trim();
-  const { number, project } = parseUrl(url);
+  const isPR = state.editKind === 'pr';
+  const { number, project } = isPR ? parseUrl(url) : { number: null, project: '' };
   return {
+    kind: state.editKind,
     repo: f.repo.value.trim(),
     tags,
     title: fromTitle.title,
@@ -699,20 +761,21 @@ function renderPreview() {
   $('#prPreview').innerHTML = d.title || d.repo || d.url
     ? `<div class="pv" style="--c:${c.color}">
         ${d.tags.length ? `<div class="pop-tags">${d.tags.map((t) => `<span class="tag-chip">${esc(t)}</span>`).join('')}</div>` : ''}
-        <div class="pv-title">${esc(prRef(d) + (d.title || '(sem título)'))}</div>
+        <div class="pv-title">${kindBadge(d)}${esc(prRef(d) + (d.title || '(sem título)'))}</div>
         <div class="pv-sub">${esc(d.repo || 'repositório?')}${d.reviewers.length ? ' · ' + esc(d.reviewers.map(reviewerName).join(', ')) : ''}</div>
       </div>`
     : '<div class="pv empty">A prévia aparece aqui quando você colar a mensagem.</div>';
 }
 
 function validate(d) {
-  if (!d.url) return 'Não encontrei o link do PR na mensagem.';
-  if (!/^https?:\/\//.test(d.url)) return 'O link do PR precisa começar com http(s)://.';
-  if (!d.title) return 'Não encontrei o título do PR.';
-  if (!d.repo) return 'Não encontrei o repositório.';
+  const K = kindOf(d);
+  if (!d.url && K.urlRequired) return 'Não encontrei o link do PR na mensagem.';
+  if (d.url && !/^https?:\/\//.test(d.url)) return 'O link precisa começar com http(s)://.';
+  if (!d.title) return `Preencha "${K.title}".`;
+  if (!d.repo) return `Preencha "${K.repo}".`;
   if (!d.time) return 'Data ou hora inválida.';
-  const dup = state.prs.find((p) => p.url === d.url && p.id !== state.editing);
-  if (dup) return `Esse PR já está na agenda (${fmtWhen(new Date(dup.time))}).`;
+  const dup = d.url && state.prs.find((p) => p.url === d.url && (p.kind || 'pr') === d.kind && p.id !== state.editing);
+  if (dup) return `Esse link já está na agenda (${fmtWhen(new Date(dup.time))}).`;
   return null;
 }
 
@@ -745,13 +808,15 @@ async function savePrDialog(e) {
   }
   state.filters[p.status] = true;
   state.origin.mine = true;
+  state.kinds[p.kind] = true;
+  store.set('kinds', state.kinds);
   store.set('filters', state.filters);
   store.set('origin', state.origin);
   closePrDialog();
   setCursor(new Date(p.time));
   renderAll();
   const missing = reviewerLinks.filter((x) => !x).length;
-  toast(isNew ? `PR enviado: ${prRef(p)}${p.repo}${missing ? ` · ${missing} revisor(es) sem conta` : ''}` : 'PR atualizado.', {
+  toast(isNew ? `${kindOf(p).sent}: ${prRef(p)}${p.repo}${missing ? ` · ${missing} revisor(es) sem conta` : ''}` : kindOf(p).updated, {
     action: isNew ? 'Ver' : undefined, onAction: () => focusPR(p.id),
   });
 }
@@ -830,7 +895,18 @@ function bind() {
   $('#prevBtn').onclick = () => shift(-1);
   $('#nextBtn').onclick = () => shift(1);
   $('#viewSelect').onchange = (e) => setView(e.target.value);
-  $('#createBtn').onclick = (e) => { e.stopPropagation(); if (state.profile) openPrDialog(); };
+  $('#createBtn').onclick = (e) => {
+    e.stopPropagation();
+    if (!state.profile) return;
+    if ($('#createMenu').classList.contains('hidden')) openCreateMenu(); else closeCreateMenu();
+  };
+  $('#createMenu').onclick = (e) => {
+    e.stopPropagation();
+    const b = e.target.closest('[data-kind]');
+    if (!b) return;
+    closeCreateMenu();
+    openPrDialog({ kind: b.dataset.kind });
+  };
   $('#avatar').onclick = (e) => {
     e.stopPropagation();
     if ($('#profileMenu').classList.contains('hidden')) openProfileMenu(); else closeProfileMenu();
@@ -862,6 +938,15 @@ function bind() {
     if (!k) return;
     state.origin[k] = e.target.checked;
     store.set('origin', state.origin);
+    closePopover();
+    renderAll();
+  };
+
+  $('#kindList').onchange = (e) => {
+    const k = e.target.dataset.kind;
+    if (!k) return;
+    state.kinds[k] = e.target.checked;
+    store.set('kinds', state.kinds);
     closePopover();
     renderAll();
   };
@@ -904,8 +989,9 @@ function bind() {
   document.addEventListener('click', (e) => {
     if (!e.target.closest('#popover')) closePopover();
     if (!e.target.closest('#profileMenu')) closeProfileMenu();
+    if (!e.target.closest('#createMenu')) closeCreateMenu();
   });
-  window.addEventListener('resize', () => { closePopover(); closeProfileMenu(); });
+  window.addEventListener('resize', () => { closePopover(); closeProfileMenu(); closeCreateMenu(); });
 
   // diálogo
   const pf = $('#prForm');
@@ -930,7 +1016,7 @@ function bind() {
   bindDrag();
 
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') { closePopover(); closeProfileMenu(); closePrDialog(); return; }
+    if (e.key === 'Escape') { closePopover(); closeProfileMenu(); closeCreateMenu(); closePrDialog(); return; }
     if (!state.profile || !$('#prModal').classList.contains('hidden')) return;
     if (e.target.closest('input, select, textarea') || e.ctrlKey || e.metaKey || e.altKey) return;
     const k = e.key.toLowerCase();
@@ -941,6 +1027,7 @@ function bind() {
     else if (k === 'w' || k === 's') setView('week');
     else if (k === 'm') setView('month');
     else if (k === '/') { e.preventDefault(); $('#searchBtn').click(); }
+    else if (k === 'c') { e.preventDefault(); openPrDialog({ kind: 'pr' }); }
   });
 
   // linha do "agora" e virada de dia

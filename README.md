@@ -59,6 +59,18 @@ Abre em http://localhost:5173.
 Cada push na `main` publica automaticamente na Vercel. O `vercel.json` serve a pasta `public/`
 como site estático, sem etapa de build, mais a função agendada em `api/`.
 
+## Tipos de item
+
+O botão **Criar** abre um menu com três tipos. Todos seguem a mesma regra de aprovação: só quem foi marcado aprova ou reprova.
+
+| Tipo | Campos | Link |
+|---|---|---|
+| **Subir PR** | repositório, título, link do PR, revisores | obrigatório |
+| **Release de PRD** | sistema, o que vai para produção, aprovadores | opcional |
+| **Requisição para o DBA** | banco/servidor, o que precisa ser feito, DBA responsável | opcional |
+
+A lateral tem um filtro **Tipo** para mostrar ou esconder cada um. Atalho: **C** abre "Subir PR".
+
 ## Subir um PR
 
 1. Mande a mensagem do PR no Google Chat, como de costume, e copie essa mensagem.
