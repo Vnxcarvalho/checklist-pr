@@ -186,7 +186,11 @@ function openProfileMenu() {
       ${avatarHtml(p, 'big')}
       <div><div class="pm-name">${esc(p.name)}</div><div class="muted">${esc(p.email)}</div></div>
     </div>
-    <p class="muted pm-info">${mine} ${mine !== 1 ? 'itens criados' : 'item criado'} por você · ${toReview} aguardando a sua revisão.<br>Salvos na sua conta Google.</p>
+    <ul class="muted pm-info">
+      <li>${mine} ${mine !== 1 ? 'itens criados' : 'item criado'} por você</li>
+      <li>${toReview} aguardando a sua revisão</li>
+      <li>Salvos na sua conta Google</li>
+    </ul>
     <div class="pop-foot"><button class="btn text" data-act="logout">Sair</button></div>`;
   m.classList.remove('hidden');
   const r = $('#avatar').getBoundingClientRect();

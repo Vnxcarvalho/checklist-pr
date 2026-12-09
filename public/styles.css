@@ -350,7 +350,8 @@ button.avatar:hover { box-shadow: 0 0 0 4px var(--hover); }
 .profile-menu { width: 300px; padding: 16px 12px 12px; }
 .pm-head { display: flex; align-items: center; gap: 12px; padding: 0 8px; }
 .pm-name { font-size: 16px; font-weight: 500; }
-.pm-info { margin: 14px 8px 0; font-size: 12px; }
+.pm-info { margin: 14px 8px 0; padding-left: 18px; font-size: 12px; line-height: 20px; }
+.pm-info li::marker { color: var(--muted); }
 
 /* ---------- Login ---------- */
 .login-screen {
