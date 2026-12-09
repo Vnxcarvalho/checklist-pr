@@ -1,23 +1,17 @@
-import { loadFromGitHub } from './github.js';
-import { demoData } from './demo.js';
+import { parseChatMessage, splitTags, parseUrl, reviewerName, formatMessage } from './parse.js';
 import { platform } from './platform.js';
 
 // ---------------------------------------------------------------- constantes
+// cada status do PR é uma "agenda", como no Google Calendar
 const CATS = {
-  review: { label: 'Aguardando minha revisão', color: '#f28b82' },
-  changes: { label: 'Mudanças solicitadas', color: '#fcad70' },
-  approved: { label: 'Meus PRs aprovados', color: '#81c995' },
-  waiting: { label: 'Meus PRs aguardando revisão', color: '#8ab4f8' },
-};
-// categorias que geram notificação e contam como "não vistos"
-const NOTIFY_CATS = new Set(['review', 'approved', 'changes']);
-const NOTIFY_TITLES = {
-  review: 'Novo PR para revisar',
-  approved: 'Seu PR foi aprovado ✅',
-  changes: 'Mudanças solicitadas no seu PR',
+  review: { label: 'Aguardando revisão', color: '#8ab4f8' },
+  changes: { label: 'Ajustes solicitados', color: '#fcad70' },
+  approved: { label: 'Aprovados', color: '#81c995' },
+  merged: { label: 'Concluídos', color: '#c58af9' },
 };
 const HOUR_H = 48;
 const EVENT_MIN = 60;
+const SNAP = 15;
 const DOW = ['DOM.', 'SEG.', 'TER.', 'QUA.', 'QUI.', 'SEX.', 'SÁB.'];
 const DOW_LONG = ['domingo', 'segunda-feira', 'terça-feira', 'quarta-feira', 'quinta-feira', 'sexta-feira', 'sábado'];
 const DOW_MINI = ['D', 'S', 'T', 'Q', 'Q', 'S', 'S'];
@@ -28,16 +22,15 @@ const ICONS = {
   chevL: 'M15.41 7.41 14 6l-6 6 6 6 1.41-1.41L10.83 12z',
   chevR: 'M10 6 8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z',
   search: 'M15.5 14h-.79l-.28-.27A6.47 6.47 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z',
-  refresh: 'M17.65 6.35A7.96 7.96 0 0 0 12 4a8 8 0 1 0 7.73 10h-2.08A6 6 0 1 1 12 6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z',
-  settings: 'M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58a.49.49 0 0 0 .12-.61l-1.92-3.32a.49.49 0 0 0-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54a.48.48 0 0 0-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96a.49.49 0 0 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58a.49.49 0 0 0-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6A3.6 3.6 0 1 1 12 8.4a3.6 3.6 0 0 1 0 7.2z',
   close: 'M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z',
-  eye: 'M12 4.5C7 4.5 2.73 7.61 1 12c1.73 4.39 6 7.5 11 7.5s9.27-3.11 11-7.5c-1.73-4.39-6-7.5-11-7.5zM12 17a5 5 0 1 1 0-10 5 5 0 0 1 0 10zm0-8a3 3 0 1 0 0 6 3 3 0 0 0 0-6z',
-  eyeOff: 'M12 7a5 5 0 0 1 5 5c0 .65-.13 1.26-.36 1.83l2.92 2.92A11.82 11.82 0 0 0 23 12c-1.73-4.39-6-7.5-11-7.5-1.4 0-2.74.25-3.98.7l2.16 2.16C10.74 7.13 11.35 7 12 7zM2 4.27l2.28 2.28.46.46A11.8 11.8 0 0 0 1 12c1.73 4.39 6 7.5 11 7.5 1.55 0 3.03-.3 4.38-.84l.42.42L19.73 22 21 20.73 3.27 3 2 4.27zM7.53 9.8l1.55 1.55A2.99 2.99 0 0 0 12 15c.22 0 .44-.03.65-.08l1.55 1.55A4.97 4.97 0 0 1 7 12c0-.79.2-1.53.53-2.2zm4.31-.78 3.15 3.15.02-.16a3 3 0 0 0-3-3l-.17.01z',
   clock: 'M11.99 2A10 10 0 1 0 12 22a10 10 0 0 0-.01-20zM12 20a8 8 0 1 1 0-16 8 8 0 0 1 0 16zm.5-13H11v6l5.25 3.15.75-1.23-4.5-2.67z',
   person: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z',
   repo: 'M6 3a3 3 0 0 0-1 5.83v6.34A3 3 0 1 0 7 15.17V8.83A3 3 0 0 0 6 3zm0 2a1 1 0 1 1 0 2 1 1 0 0 1 0-2zm0 12a1 1 0 1 1 0 2 1 1 0 0 1 0-2zm12-1.83V9a4 4 0 0 0-4-4h-1.59l1.3-1.29-1.42-1.42L8.59 6l3.7 3.71 1.42-1.42L12.41 7H14a2 2 0 0 1 2 2v6.17A3 3 0 1 0 18 15.17zM17 17a1 1 0 1 1 0 2 1 1 0 0 1 0-2z',
   tag: 'M21.41 11.58l-9-9A2 2 0 0 0 11 2H4a2 2 0 0 0-2 2v7c0 .55.22 1.05.59 1.42l9 9a2 2 0 0 0 2.82 0l7-7a2 2 0 0 0 0-2.84zM5.5 7a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3z',
-  check: 'M9 16.17 4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z',
+  edit: 'M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04a1 1 0 0 0 0-1.41l-2.34-2.34a1 1 0 0 0-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z',
+  trash: 'M6 19c0 1.1.9 2 2 2h8a2 2 0 0 0 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z',
+  copy: 'M16 1H4a2 2 0 0 0-2 2v14h2V3h12V1zm3 4H8a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2zm0 16H8V7h11v14z',
+  link: 'M3.9 12a3.1 3.1 0 0 1 3.1-3.1h4V7H7a5 5 0 0 0 0 10h4v-1.9H7A3.1 3.1 0 0 1 3.9 12zM8 13h8v-2H8v2zm9-6h-4v1.9h4a3.1 3.1 0 0 1 0 6.2h-4V17h4a5 5 0 0 0 0-10z',
 };
 const icon = (name) => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="${ICONS[name]}"/></svg>`;
 
@@ -52,118 +45,101 @@ const firstOfMonth = (d) => new Date(d.getFullYear(), d.getMonth(), 1);
 const sameDay = (a, b) => a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
 const dayKey = (d) => `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
 const fmtTime = (d) => d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
-const fmtDate = (d) => `${d.getDate()} de ${MONTHS[d.getMonth()]} de ${d.getFullYear()}, ${fmtTime(d)}`;
 const gmtLabel = () => { const o = -new Date().getTimezoneOffset() / 60; return 'GMT' + (o >= 0 ? '+' : '') + o; };
-const shortRepo = (r) => r.split('/')[1] || r;
+const pad = (n) => String(n).padStart(2, '0');
+const toDateInput = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const toTimeInput = (d) => `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+const newId = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2));
+const tagsText = (p) => (p.tags?.length ? p.tags.map((t) => `[${t}]`).join('') + ' ' : '');
+const prRef = (p) => (p.number ? `!${p.number} ` : '');
+function fmtWhen(d) {
+  const today = new Date();
+  const day = sameDay(d, today) ? 'hoje' : sameDay(d, addDays(today, -1)) ? 'ontem' : sameDay(d, addDays(today, 1)) ? 'amanhã'
+    : `${DOW[d.getDay()].toLowerCase()} ${d.getDate()} de ${MONTHS[d.getMonth()].slice(0, 3)}.`;
+  return `${day} às ${fmtTime(d)}`;
+}
 
 const store = {
   get(k, d) { try { const v = localStorage.getItem('pr-agenda:' + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
   set(k, v) { localStorage.setItem('pr-agenda:' + k, JSON.stringify(v)); },
+  del(k) { localStorage.removeItem('pr-agenda:' + k); },
 };
 
 // ---------------------------------------------------------------- estado
-const DEFAULTS = { token: '', apiBase: 'https://api.github.com', qualifier: '', interval: 5, notify: true, demo: false };
 const state = {
-  settings: { ...DEFAULTS, ...store.get('settings', {}) },
+  profile: store.get('profile', null), // { name, email } — salvo até a pessoa clicar em Sair
   view: store.get('view', 'week'),
   cursor: startOfDay(new Date()),
   miniCursor: firstOfMonth(new Date()),
   prs: [],
-  user: null,
-  filters: { review: true, changes: true, approved: true, waiting: true, ...store.get('filters', {}) },
-  seen: new Set(store.get('seen', [])),
-  notified: new Set(store.get('notified', [])),
+  filters: { review: true, changes: true, approved: true, merged: true, ...store.get('filters', {}) },
   search: '',
-  syncing: false,
-  lastSync: null,
-  error: null,
   popId: null,
+  editing: null,
 };
-let demoTick = 0;
-let pollTimer = null;
 
-// No app desktop o token nunca vai para o localStorage (fica no cofre do Windows)
-function saveSettings() {
-  store.set('settings', platform.isTauri ? { ...state.settings, token: '' } : state.settings);
+// os PRs ficam separados por pessoa (pelo e-mail), no mesmo computador
+const prsKey = () => `prs:${state.profile.email.toLowerCase()}`;
+const loadPRs = () => { state.prs = state.profile ? store.get(prsKey(), []) : []; };
+const savePRs = () => store.set(prsKey(), state.prs);
+const findPR = (id) => state.prs.find((p) => p.id === id);
+
+// ---------------------------------------------------------------- login local
+function showLogin() {
+  $('#loginScreen').classList.remove('hidden');
+  const f = $('#loginForm');
+  f.reset();
+  f.name.focus();
 }
 
-const isDemo = () => state.settings.demo || !state.settings.token;
-// assinatura: se o PR for re-solicitado/re-aprovado em outro horário, volta a ser "não visto"
-const sig = (p) => `${p.category}:${p.key}@${p.time}`;
-const isSeen = (p) => state.seen.has(sig(p));
-const findPR = (id) => state.prs.find((p) => p.uid === id);
-
-function setSeen(p, value) {
-  if (value) state.seen.add(sig(p)); else state.seen.delete(sig(p));
-  // mantém só assinaturas de PRs ainda existentes + um histórico limitado
-  store.set('seen', [...state.seen].slice(-2000));
-}
-
-// ---------------------------------------------------------------- sincronização
-async function sync() {
-  if (state.syncing) return;
-  state.syncing = true;
-  renderStatus();
-  try {
-    const res = isDemo() ? demoData(demoTick++) : await loadFromGitHub(state.settings);
-    state.user = res.user;
-    state.prs = res.prs;
-    state.error = null;
-    state.lastSync = new Date();
-    handleNotifications();
-  } catch (e) {
-    state.error = e.message || String(e);
-    toast(`Erro ao sincronizar: ${state.error}`, { type: 'error' });
-  } finally {
-    state.syncing = false;
-    renderAll();
-  }
-}
-
-function schedulePolling() {
-  clearInterval(pollTimer);
-  const min = Math.max(1, Number(state.settings.interval) || 5);
-  pollTimer = setInterval(sync, min * 60e3);
-}
-
-function handleNotifications() {
-  const mode = isDemo() ? 'demo' : 'gh';
-  const firstKey = `firstSync:${mode}`;
-  const fresh = state.prs.filter((p) => NOTIFY_CATS.has(p.category) && !isSeen(p) && !state.notified.has(sig(p)));
-  fresh.forEach((p) => state.notified.add(sig(p)));
-  store.set('notified', [...state.notified].slice(-2000));
-
-  // na primeira sincronização não dispara uma notificação por PR, só um resumo
-  if (!store.get(firstKey, false)) {
-    store.set(firstKey, true);
-    const n = state.prs.filter((p) => NOTIFY_CATS.has(p.category) && !isSeen(p)).length;
-    if (n) toast(`Você tem ${n} PR${n > 1 ? 's' : ''} não visto${n > 1 ? 's' : ''}.`);
+function login(e) {
+  e.preventDefault();
+  const f = e.target;
+  const name = f.name.value.trim();
+  const email = f.email.value.trim();
+  const err = !name ? 'Informe seu nome.' : !/^\S+@\S+\.\S+$/.test(email) ? 'Informe um e-mail válido.' : null;
+  if (err) {
+    $('#loginError').textContent = err;
+    $('#loginError').classList.remove('hidden');
     return;
   }
-  fresh.slice(0, 5).forEach(notifyPR);
-  if (fresh.length > 5) toast(`+${fresh.length - 5} outras atualizações de PRs`);
-}
-
-function notifyPR(p) {
-  const title = NOTIFY_TITLES[p.category];
-  toast(`${title}: #${p.number} ${p.title}`, { action: 'Ver', onAction: () => focusPR(p.uid) });
-  if (state.settings.notify) {
-    platform.notify(title, `${p.repo} #${p.number}\n${p.title}`, () => focusPR(p.uid)).catch(() => {});
-  }
-}
-
-function focusPR(id) {
-  const p = findPR(id);
-  if (!p) return;
-  state.filters[p.category] = true;
-  setCursor(new Date(p.time));
-  if (state.view === 'month') state.view = 'week';
+  state.profile = { name, email };
+  store.set('profile', state.profile);
+  $('#loginScreen').classList.add('hidden');
+  $('#loginError').classList.add('hidden');
+  loadPRs();
   renderAll();
-  requestAnimationFrame(() => {
-    const el = document.querySelector(`[data-id="${CSS.escape(id)}"]`);
-    if (el) { el.scrollIntoView({ block: 'center' }); openPopover(id, el); }
-  });
+  toast(state.prs.length ? `Bem-vindo de volta, ${name.split(' ')[0]}!` : 'Para subir um PR, clique em Subir PR e cole a mensagem do Chat.', { timeout: 9000 });
 }
+
+function logout() {
+  closeProfileMenu();
+  closePopover();
+  closePrDialog();
+  store.del('profile');
+  state.profile = null;
+  state.prs = [];
+  renderAll();
+  showLogin();
+}
+
+function openProfileMenu() {
+  const m = $('#profileMenu');
+  const p = state.profile;
+  const n = state.prs.length;
+  m.innerHTML = `
+    <div class="pm-head">
+      <div class="avatar big">${esc(p.name.charAt(0).toUpperCase())}</div>
+      <div><div class="pm-name">${esc(p.name)}</div><div class="muted">${esc(p.email)}</div></div>
+    </div>
+    <p class="muted pm-info">${n} PR${n !== 1 ? 's' : ''} na sua agenda, salvos neste computador.</p>
+    <div class="pop-foot"><button class="btn text" data-act="logout">Sair</button></div>`;
+  m.classList.remove('hidden');
+  const r = $('#avatar').getBoundingClientRect();
+  m.style.top = `${r.bottom + 8}px`;
+  m.style.left = `${Math.max(8, r.right - m.offsetWidth)}px`;
+}
+const closeProfileMenu = () => $('#profileMenu').classList.add('hidden');
 
 // ---------------------------------------------------------------- navegação
 function setCursor(d) {
@@ -191,12 +167,25 @@ function visibleDays() {
   return [];
 }
 
+function focusPR(id) {
+  const p = findPR(id);
+  if (!p) return;
+  state.filters[p.status] = true;
+  setCursor(new Date(p.time));
+  if (state.view === 'month') state.view = 'week';
+  renderAll();
+  requestAnimationFrame(() => {
+    const el = document.querySelector(`[data-id="${CSS.escape(id)}"]`);
+    if (el) { el.scrollIntoView({ block: 'center' }); openPopover(id, el); }
+  });
+}
+
 // ---------------------------------------------------------------- dados derivados
 function visiblePRs() {
   const q = state.search.trim().toLowerCase();
   return state.prs.filter((p) =>
-    state.filters[p.category] &&
-    (!q || `${p.title} ${p.repo} ${p.author} #${p.number}`.toLowerCase().includes(q)));
+    state.filters[p.status] &&
+    (!q || `${p.title} ${p.repo} ${p.tags.join(' ')} ${p.reviewers.join(' ')} !${p.number}`.toLowerCase().includes(q)));
 }
 function byDay(list) {
   const m = new Map();
@@ -246,13 +235,11 @@ function renderAll() {
   renderCalList();
   renderStats();
   renderView();
-  renderStatus();
-  const unseen = state.prs.filter((p) => NOTIFY_CATS.has(p.category) && !isSeen(p)).length;
-  document.title = unseen ? `(${unseen}) PR Agenda` : 'PR Agenda';
-  platform.setUnseenCount(unseen);
+  const pending = state.prs.filter((p) => p.status === 'review').length;
+  document.title = pending ? `(${pending}) PR Agenda` : 'PR Agenda';
   if (state.popId) {
     const el = document.querySelector(`[data-id="${CSS.escape(state.popId)}"]`);
-    if (el) openPopover(state.popId, el); else closePopover();
+    if (el && findPR(state.popId)) openPopover(state.popId, el); else closePopover();
   }
 }
 
@@ -271,12 +258,10 @@ function periodTitle() {
 function renderHeader() {
   $('#periodTitle').textContent = periodTitle();
   $('#viewSelect').value = state.view;
+  const p = state.profile;
   const av = $('#avatar');
-  const u = state.user;
-  av.title = u ? `${u.name} (@${u.login})` : '';
-  av.innerHTML = u?.avatar ? `<img src="${esc(u.avatar)}" alt="">` : esc((u?.name || '?').charAt(0).toUpperCase());
-  $('#syncBtn').classList.toggle('spinning', state.syncing);
-  $('#syncBtn2').classList.toggle('spinning', state.syncing);
+  av.title = p ? `${p.name} (${p.email})` : '';
+  av.textContent = p ? p.name.charAt(0).toUpperCase() : '';
 }
 
 function renderMini() {
@@ -284,8 +269,7 @@ function renderMini() {
   const start = startOfWeek(mc);
   const today = new Date();
   const vis = visibleDays();
-  const unseenDays = new Set(
-    state.prs.filter((p) => NOTIFY_CATS.has(p.category) && state.filters[p.category] && !isSeen(p)).map((p) => dayKey(new Date(p.time))));
+  const pendingDays = new Set(state.prs.filter((p) => p.status === 'review' && state.filters.review).map((p) => dayKey(new Date(p.time))));
   const days = Array.from({ length: 42 }, (_, i) => addDays(start, i));
   $('#miniCal').innerHTML = `
     <div class="mc-head">
@@ -303,16 +287,15 @@ function renderMini() {
           sameDay(d, today) && 'is-today',
           vis.some((v) => sameDay(v, d)) && 'in-range',
         ].filter(Boolean).join(' ');
-        return `<button class="mc-day ${cls}" data-goto="${d.getTime()}">${d.getDate()}${unseenDays.has(dayKey(d)) ? '<i></i>' : ''}</button>`;
+        return `<button class="mc-day ${cls}" data-goto="${d.getTime()}">${d.getDate()}${pendingDays.has(dayKey(d)) ? '<i></i>' : ''}</button>`;
       }).join('')}
     </div>`;
 }
 
 function renderCalList() {
   $('#calList').innerHTML = Object.entries(CATS).map(([k, c]) => {
-    const list = state.prs.filter((p) => p.category === k);
-    const n = NOTIFY_CATS.has(k) ? list.filter((p) => !isSeen(p)).length : list.length;
-    return `<li><label class="cal-item" style="--c:${c.color}" title="${NOTIFY_CATS.has(k) ? 'Não vistos' : 'Total'}: ${n}">
+    const n = state.prs.filter((p) => p.status === k).length;
+    return `<li><label class="cal-item" style="--c:${c.color}" title="${n} PR${n !== 1 ? 's' : ''}">
       <input type="checkbox" data-cat="${k}" ${state.filters[k] ? 'checked' : ''}>
       <span class="cb"></span><span class="cal-label">${c.label}</span><span class="cal-count">${n || ''}</span>
     </label></li>`;
@@ -323,37 +306,21 @@ function renderStats() {
   const s = startOfWeek(state.cursor);
   const e = addDays(s, 7);
   const inWeek = state.prs.filter((p) => { const t = new Date(p.time); return t >= s && t < e; });
-  const review = inWeek.filter((p) => p.category === 'review');
-  const reviewUnseen = review.filter((p) => !isSeen(p)).length;
-  const approved = inWeek.filter((p) => p.category === 'approved').length;
-  const notifiable = inWeek.filter((p) => NOTIFY_CATS.has(p.category));
-  const seenPct = notifiable.length ? Math.round((notifiable.filter(isSeen).length / notifiable.length) * 100) : 100;
-  const pending = state.prs.filter((p) => p.category === 'review');
-  const avgH = pending.length ? pending.reduce((a, p) => a + (Date.now() - new Date(p.time)) / 3600e3, 0) / pending.length : 0;
+  const count = (st) => inWeek.filter((p) => p.status === st).length;
+  const done = count('approved') + count('merged');
+  const pct = inWeek.length ? Math.round((done / inWeek.length) * 100) : 0;
   const end = addDays(s, 6);
   const ab = (d) => MONTHS[d.getMonth()].slice(0, 3).toUpperCase() + '.';
+  const pl = (n, one, many) => `${n} ${n === 1 ? one : many}`;
   $('#stats').innerHTML = `
     <h3>Estatísticas da semana</h3>
     <div class="stats">
       <div class="stats-range">${s.getDate()}${s.getMonth() !== end.getMonth() ? ' ' + ab(s) : ''} – ${end.getDate()} ${ab(end)} ${end.getFullYear()}</div>
-      <p>${review.length} pedido${review.length !== 1 ? 's' : ''} de revisão <span class="muted">(${reviewUnseen} não visto${reviewUnseen !== 1 ? 's' : ''})</span></p>
-      <p>${approved} PR${approved !== 1 ? 's' : ''} seu${approved !== 1 ? 's' : ''} aprovado${approved !== 1 ? 's' : ''}</p>
-      <p class="muted">Espera média das revisões pendentes: ${avgH < 24 ? Math.round(avgH) + ' h' : (avgH / 24).toFixed(1) + ' dias'}</p>
-      <div class="bar" title="${seenPct}% vistos"><span style="width:${seenPct}%"></span></div>
-      <p class="muted">${seenPct}% das atualizações da semana vistas</p>
+      <p>${pl(inWeek.length, 'PR enviado', 'PRs enviados')}</p>
+      <p class="muted">${count('review')} aguardando · ${count('changes')} com ajustes · ${done} aprovados/concluídos</p>
+      <div class="bar" title="${pct}% aprovados ou concluídos"><span style="width:${pct}%"></span></div>
+      <p class="muted">${pct}% aprovados ou concluídos</p>
     </div>`;
-}
-
-function renderStatus() {
-  const el = $('#syncStatus');
-  const parts = [];
-  if (isDemo()) parts.push(`<div class="demo-badge">Modo demonstração</div><div>Dados fictícios. <button data-open-settings>Configurar token do GitHub</button></div>`);
-  if (state.syncing) parts.push('<div>Sincronizando…</div>');
-  else if (state.error) parts.push(`<div class="err">${esc(state.error)}</div>`);
-  else if (state.lastSync) parts.push(`<div>Atualizado às ${fmtTime(state.lastSync)} · a cada ${Math.max(1, Number(state.settings.interval) || 5)} min</div>`);
-  el.innerHTML = parts.join('');
-  $('#syncBtn').classList.toggle('spinning', state.syncing);
-  $('#syncBtn2').classList.toggle('spinning', state.syncing);
 }
 
 function renderView() {
@@ -363,15 +330,15 @@ function renderView() {
 
 function eventHtml(e) {
   const { p } = e;
-  const seen = isSeen(p);
   const top = (e.start / 60) * HOUR_H;
   const h = Math.max(((e.end - e.start) / 60) * HOUR_H - 2, 20);
   const w = 100 / e.ncols;
-  return `<div class="ev ${seen ? 'seen' : 'unseen'}${state.popId === p.uid ? ' active' : ''}" data-id="${esc(p.uid)}"
-    style="--c:${CATS[p.category].color};top:${top}px;height:${h}px;left:calc(${e.col * w}% + 1px);width:calc(${w}% - 5px)"
-    title="#${p.number} ${esc(p.title)}">
-    <div class="ev-title">${seen ? '' : '<span class="ev-dot"></span>'}#${p.number} ${esc(p.title)}</div>
-    <div class="ev-sub">${fmtTime(new Date(p.time))} · ${esc(shortRepo(p.repo))}</div>
+  const label = `${prRef(p)}${p.title}`;
+  return `<div class="ev ${p.status === 'merged' ? 'seen' : 'unseen'} draggable${state.popId === p.id ? ' active' : ''}" data-id="${esc(p.id)}"
+    style="--c:${CATS[p.status].color};top:${top}px;height:${h}px;left:calc(${e.col * w}% + 1px);width:calc(${w}% - 5px)"
+    title="${esc(tagsText(p) + label)}">
+    <div class="ev-title">${esc(label)}</div>
+    <div class="ev-sub"><span class="ev-time">${fmtTime(new Date(p.time))}</span> · ${esc(p.repo)}${p.tags.length ? ' · ' + esc(p.tags.join(' ')) : ''}</div>
   </div>`;
 }
 
@@ -399,7 +366,7 @@ function renderTimeGrid(days) {
       <div class="tg-body" id="tgBody">
         <div class="tg-grid" style="grid-template-columns:${cols};height:${24 * HOUR_H}px">
           <div class="tg-gutter">${hours}</div>
-          ${days.map((d) => `<div class="tg-col">
+          ${days.map((d) => `<div class="tg-col" data-day="${d.getTime()}">
               ${layoutDay(map.get(dayKey(d)) || []).map(eventHtml).join('')}
               ${sameDay(d, today) ? `<div class="now-line" style="top:${nowTop()}px"></div>` : ''}
             </div>`).join('')}
@@ -408,14 +375,14 @@ function renderTimeGrid(days) {
     </div>`;
   const body = $('#tgBody');
   body.scrollTop = prevScroll ?? Math.max(0, (Math.min(today.getHours(), 17) - 3) * HOUR_H);
-  body.addEventListener('scroll', closePopover, { passive: true });
+  // registrado depois do scroll programático acima, para ele não fechar o popover
+  requestAnimationFrame(() => body.addEventListener('scroll', closePopover, { passive: true }));
 }
 
 function chipHtml(p) {
-  const seen = isSeen(p);
-  return `<div class="chip ${seen ? 'seen' : 'unseen'}" data-id="${esc(p.uid)}" style="--c:${CATS[p.category].color}" title="#${p.number} ${esc(p.title)}">
+  return `<div class="chip ${p.status === 'merged' ? 'seen' : 'unseen'}" data-id="${esc(p.id)}" style="--c:${CATS[p.status].color}" title="${esc(tagsText(p) + prRef(p) + p.title)}">
     <span class="chip-dot"></span><span class="chip-time">${fmtTime(new Date(p.time))}</span>
-    <span class="chip-title">#${p.number} ${esc(p.title)}</span></div>`;
+    <span class="chip-title">${esc(prRef(p) + p.title)}</span></div>`;
 }
 
 function renderMonth() {
@@ -432,7 +399,7 @@ function renderMonth() {
         ${days.map((d) => {
           const list = map.get(dayKey(d)) || [];
           const label = d.getDate() === 1 ? `${d.getDate()} de ${MONTHS[d.getMonth()].slice(0, 3)}.` : d.getDate();
-          return `<div class="mv-cell ${d.getMonth() !== c.getMonth() ? 'other' : ''}">
+          return `<div class="mv-cell ${d.getMonth() !== c.getMonth() ? 'other' : ''}" data-day="${d.getTime()}">
             <button class="mv-num ${sameDay(d, today) ? 'is-today' : ''}" data-goto="${d.getTime()}">${label}</button>
             ${list.slice(0, MAX).map(chipHtml).join('')}
             ${list.length > MAX ? `<button class="mv-more" data-goto="${d.getTime()}">Mais ${list.length - MAX}</button>` : ''}
@@ -442,51 +409,53 @@ function renderMonth() {
     </div>`;
 }
 
-// ---------------------------------------------------------------- popover
+// ---------------------------------------------------------------- popover do PR
 function openPopover(id, anchor) {
   const p = findPR(id);
   if (!p) return;
   document.querySelectorAll('.ev.active').forEach((e) => e.classList.remove('active'));
   anchor.classList.add('active');
   state.popId = id;
-  const seen = isSeen(p);
-  const cat = CATS[p.category];
   const d = new Date(p.time);
-  const who = p.category === 'review'
-    ? (p.requestedBy ? `Solicitado por ${esc(p.requestedBy)}${p.team ? ` (time ${esc(p.team)})` : ''}` : '')
-    : (p.reviewer ? `Por ${esc(p.reviewer)}` : '');
   const pop = $('#popover');
   pop.innerHTML = `
     <div class="pop-tools">
-      <button class="icon-btn sm" data-act="toggle-seen" title="${seen ? 'Marcar como não visto' : 'Marcar como visto'}">${icon(seen ? 'eyeOff' : 'eye')}</button>
+      <button class="icon-btn sm" data-act="copy" title="Copiar mensagem no padrão">${icon('copy')}</button>
+      <button class="icon-btn sm" data-act="edit" title="Editar">${icon('edit')}</button>
+      <button class="icon-btn sm" data-act="delete" title="Excluir">${icon('trash')}</button>
       <button class="icon-btn sm" data-act="close" title="Fechar">${icon('close')}</button>
     </div>
     <div class="pop-main">
-      <span class="pop-sq" style="background:${cat.color}"></span>
+      <span class="pop-sq" style="background:${CATS[p.status].color}"></span>
       <div>
+        ${p.tags.length ? `<div class="pop-tags">${p.tags.map((t) => `<span class="tag-chip">${esc(t)}</span>`).join('')}</div>` : ''}
         <div class="pop-title">${esc(p.title)}</div>
-        <div class="pop-when">${cap(DOW_LONG[d.getDay()])}, ${d.getDate()} de ${MONTHS[d.getMonth()]} · ${fmtTime(d)}</div>
+        <div class="pop-when">Enviado ${DOW_LONG[d.getDay()]}, ${d.getDate()} de ${MONTHS[d.getMonth()]} · ${fmtTime(d)}</div>
       </div>
     </div>
-    <div class="pop-row">${icon('repo')}<span>${esc(p.repo)} <b>#${p.number}</b>${p.draft ? ' · rascunho' : ''}</span></div>
-    <div class="pop-row">${icon('tag')}<span>${cat.label}${who ? ' · ' + who : ''}</span></div>
-    <div class="pop-row">${p.authorAvatar ? `<img class="av" src="${esc(p.authorAvatar)}" alt="">` : icon('person')}<span>Autor: ${esc(p.author)}</span></div>
-    <div class="pop-row">${icon('clock')}<span>Aberto em ${fmtDate(new Date(p.createdAt))}</span></div>
-    ${p.labels?.length ? `<div class="pop-row">${icon('tag')}<span>${p.labels.map((l) => `<span class="label-chip" style="border-color:#${esc(l.color)}">${esc(l.name)}</span>`).join('')}</span></div>` : ''}
-    <div class="pop-row">${icon(seen ? 'check' : 'eye')}<span>${seen ? 'Visto' : 'Não visto'}</span></div>
+    <div class="pop-row">${icon('repo')}<span>${esc(p.repo)}${p.number ? ` <b>!${p.number}</b>` : ''}${p.project ? ` <span class="muted">· ${esc(p.project)}</span>` : ''}</span></div>
+    ${p.reviewers.length ? `<div class="pop-row">${icon('person')}<span>${p.reviewers.map((r) => `<span title="${esc(r)}">${esc(reviewerName(r))}</span>`).join(', ')}</span></div>` : ''}
+    <div class="pop-row">${icon('link')}<a href="${esc(p.url)}" target="_blank" rel="noopener noreferrer" data-act="open" class="pop-link">${esc(p.url)}</a></div>
+    <div class="status-row">
+      ${Object.entries(CATS).map(([k, c]) => `<button class="status-chip ${p.status === k ? 'on' : ''}" data-act="status" data-status="${k}" style="--c:${c.color}">${c.label}</button>`).join('')}
+    </div>
     <div class="pop-foot">
-      <button class="btn text" data-act="toggle-seen">${seen ? 'Marcar como não visto' : 'Marcar como visto'}</button>
+      <button class="btn text" data-act="copy">Copiar mensagem</button>
       <a class="btn primary" href="${esc(p.url)}" target="_blank" rel="noopener noreferrer" data-act="open">Abrir PR</a>
     </div>`;
   pop.classList.remove('hidden');
+  positionPopover(anchor);
+}
 
+function positionPopover(anchor) {
+  const pop = $('#popover');
   const r = anchor.getBoundingClientRect();
   const pw = pop.offsetWidth;
   const ph = pop.offsetHeight;
   let left = r.right + 8;
   if (left + pw > innerWidth - 8) left = r.left - pw - 8;
   if (left < 8) left = Math.max(8, Math.min(innerWidth - pw - 8, r.left));
-  let top = Math.min(r.top, innerHeight - ph - 8);
+  const top = Math.min(r.top, innerHeight - ph - 8);
   pop.style.left = `${left}px`;
   pop.style.top = `${Math.max(8, top)}px`;
 }
@@ -496,6 +465,215 @@ function closePopover() {
   state.popId = null;
   $('#popover').classList.add('hidden');
   document.querySelectorAll('.ev.active').forEach((e) => e.classList.remove('active'));
+}
+
+function setStatus(p, status) {
+  if (p.status === status) return;
+  const prev = p.status;
+  p.status = status;
+  p.statusAt = new Date().toISOString();
+  state.filters[status] = true;
+  store.set('filters', state.filters);
+  savePRs();
+  renderAll();
+  toast(`${prRef(p)}${p.title.slice(0, 40)}${p.title.length > 40 ? '…' : ''}: ${CATS[status].label.toLowerCase()}`, {
+    action: 'Desfazer', onAction: () => { p.status = prev; savePRs(); renderAll(); },
+  });
+}
+
+async function copyMessage(p) {
+  try {
+    await navigator.clipboard.writeText(formatMessage(p));
+    toast('Mensagem copiada no padrão. É só colar no Chat.');
+  } catch {
+    toast('Não foi possível copiar para a área de transferência.', { type: 'error' });
+  }
+}
+
+function deletePR(p) {
+  const idx = state.prs.indexOf(p);
+  state.prs = state.prs.filter((x) => x !== p);
+  savePRs();
+  closePopover();
+  renderAll();
+  toast('PR removido da agenda.', {
+    action: 'Desfazer', onAction: () => { state.prs.splice(Math.max(0, idx), 0, p); savePRs(); renderAll(); },
+  });
+}
+
+// ---------------------------------------------------------------- diálogo "Subir PR"
+function openPrDialog(init = {}) {
+  closePopover();
+  closeProfileMenu();
+  const f = $('#prForm');
+  const existing = init.id ? findPR(init.id) : null;
+  state.editing = existing ? existing.id : null;
+  const t = new Date(init.time || Date.now());
+  f.raw.value = init.raw || '';
+  f.repo.value = init.repo || '';
+  f.tags.value = (init.tags || []).join(', ');
+  f.title.value = init.title || '';
+  f.url.value = init.url || '';
+  f.reviewers.value = (init.reviewers || []).join('; ');
+  f.date.value = toDateInput(t);
+  f.time.value = toTimeInput(t);
+  $('#prStatus').innerHTML = Object.entries(CATS).map(([k, c]) => `<option value="${k}">${c.label}</option>`).join('');
+  f.status.value = init.status || 'review';
+  $('#prModalTitle').textContent = existing ? 'Editar PR' : 'Subir PR';
+  $('#prSave').textContent = existing ? 'Salvar' : 'Subir PR';
+  $('#prDelete').classList.toggle('hidden', !existing);
+  setPrError(null);
+  if (init.raw && !existing) fillFromRaw();
+  renderPreview();
+  $('#prModal').classList.remove('hidden');
+  (f.raw.value ? $('#prSave') : f.raw).focus();
+}
+
+function closePrDialog() {
+  $('#prModal').classList.add('hidden');
+  state.editing = null;
+}
+
+function setPrError(msg) {
+  $('#prError').textContent = msg || '';
+  $('#prError').classList.toggle('hidden', !msg);
+}
+
+/** Preenche os campos a partir da mensagem colada. */
+function fillFromRaw() {
+  const f = $('#prForm');
+  const p = parseChatMessage(f.raw.value);
+  f.repo.value = p.repo;
+  f.tags.value = p.tags.join(', ');
+  f.title.value = p.title;
+  f.url.value = p.url;
+  f.reviewers.value = p.reviewers.join('; ');
+}
+
+function readPrForm() {
+  const f = $('#prForm');
+  const [y, m, d] = f.date.value.split('-').map(Number);
+  const [hh, mm] = f.time.value.split(':').map(Number);
+  const t = new Date(y, m - 1, d, hh, mm);
+  // aceita também "[BE][FEAT] - Título" digitado direto no campo de título
+  const fromTitle = splitTags(f.title.value);
+  const tags = [...new Set([
+    ...f.tags.value.split(/[,;\s[\]]+/).map((s) => s.trim().toUpperCase()).filter(Boolean),
+    ...fromTitle.tags,
+  ])];
+  const url = f.url.value.trim();
+  const { number, project } = parseUrl(url);
+  return {
+    repo: f.repo.value.trim(),
+    tags,
+    title: fromTitle.title,
+    url,
+    number,
+    project,
+    reviewers: f.reviewers.value.split(/\s*;\s*|\n/).map((r) => r.replace(/^@+/, '').trim()).filter(Boolean),
+    status: f.status.value,
+    time: isNaN(t) ? '' : t.toISOString(),
+    raw: f.raw.value,
+  };
+}
+
+/** Prévia do evento no padrão, como vai aparecer na agenda. */
+function renderPreview() {
+  const d = readPrForm();
+  const c = CATS[d.status] || CATS.review;
+  $('#prPreview').innerHTML = d.title || d.repo || d.url
+    ? `<div class="pv" style="--c:${c.color}">
+        ${d.tags.length ? `<div class="pop-tags">${d.tags.map((t) => `<span class="tag-chip">${esc(t)}</span>`).join('')}</div>` : ''}
+        <div class="pv-title">${esc(prRef(d) + (d.title || '(sem título)'))}</div>
+        <div class="pv-sub">${esc(d.repo || 'repositório?')}${d.reviewers.length ? ' · ' + esc(d.reviewers.map(reviewerName).join(', ')) : ''}</div>
+      </div>`
+    : '<div class="pv empty">A prévia aparece aqui quando você colar a mensagem.</div>';
+}
+
+function validate(d) {
+  if (!d.url) return 'Não encontrei o link do PR na mensagem.';
+  if (!/^https?:\/\//.test(d.url)) return 'O link do PR precisa começar com http(s)://.';
+  if (!d.title) return 'Não encontrei o título do PR.';
+  if (!d.repo) return 'Não encontrei o repositório.';
+  if (!d.time) return 'Data ou hora inválida.';
+  const dup = state.prs.find((p) => p.url === d.url && p.id !== state.editing);
+  if (dup) return `Esse PR já está na agenda (${fmtWhen(new Date(dup.time))}).`;
+  return null;
+}
+
+function savePrDialog(e) {
+  e.preventDefault();
+  const data = readPrForm();
+  const err = validate(data);
+  if (err) return setPrError(err);
+  let p = state.editing && findPR(state.editing);
+  const isNew = !p;
+  if (p) Object.assign(p, data);
+  else {
+    p = { id: newId(), ...data, createdAt: new Date().toISOString() };
+    state.prs.push(p);
+  }
+  state.filters[p.status] = true;
+  store.set('filters', state.filters);
+  savePRs();
+  closePrDialog();
+  setCursor(new Date(p.time));
+  renderAll();
+  toast(isNew ? `PR enviado: ${prRef(p)}${p.repo}` : 'PR atualizado.', {
+    action: isNew ? 'Ver' : undefined, onAction: () => focusPR(p.id),
+  });
+}
+
+// ---------------------------------------------------------------- arrastar para mudar o horário
+let suppressClick = false;
+function bindDrag() {
+  let drag = null;
+  $('#calPanel').addEventListener('pointerdown', (e) => {
+    const el = e.button === 0 && e.target.closest('.ev.draggable');
+    if (!el) return;
+    drag = { el, id: el.dataset.id, x: e.clientX, y: e.clientY, grab: e.clientY - el.getBoundingClientRect().top, moved: false };
+  });
+  window.addEventListener('pointermove', (e) => {
+    if (!drag) return;
+    if (!drag.moved) {
+      if (Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 5) return;
+      drag.moved = true;
+      closePopover();
+      drag.el.classList.add('dragging');
+      document.body.classList.add('is-dragging');
+    }
+    const cols = [...document.querySelectorAll('.tg-col')];
+    const col = cols.find((c) => { const r = c.getBoundingClientRect(); return e.clientX >= r.left && e.clientX < r.right; })
+      || drag.col || drag.el.parentElement;
+    const r = col.getBoundingClientRect();
+    const min = Math.max(0, Math.min(1440 - SNAP, Math.round((((e.clientY - drag.grab - r.top) / HOUR_H) * 60) / SNAP) * SNAP));
+    if (drag.el.parentElement !== col) col.appendChild(drag.el);
+    drag.col = col;
+    drag.min = min;
+    Object.assign(drag.el.style, { top: `${(min / 60) * HOUR_H}px`, left: '1px', width: 'calc(100% - 5px)' });
+    const t = new Date(Number(col.dataset.day));
+    t.setMinutes(min);
+    const time = drag.el.querySelector('.ev-time');
+    if (time) time.textContent = fmtTime(t);
+  });
+  window.addEventListener('pointerup', () => {
+    if (!drag) return;
+    const d = drag;
+    drag = null;
+    if (!d.moved) return;
+    document.body.classList.remove('is-dragging');
+    suppressClick = true;
+    setTimeout(() => { suppressClick = false; }, 0);
+    const p = findPR(d.id);
+    if (!p) return renderAll();
+    const t = new Date(Number(d.col.dataset.day));
+    t.setMinutes(d.min);
+    const prev = p.time;
+    p.time = t.toISOString();
+    savePRs();
+    renderAll();
+    toast(`Movido para ${fmtWhen(t)}`, { action: 'Desfazer', onAction: () => { p.time = prev; savePRs(); renderAll(); } });
+  });
 }
 
 // ---------------------------------------------------------------- toasts
@@ -512,43 +690,25 @@ function toast(msg, { type = '', action, onAction, timeout = 6000 } = {}) {
   setTimeout(remove, timeout);
 }
 
-// ---------------------------------------------------------------- configurações
-function openSettings() {
-  const f = $('#settingsForm');
-  const s = state.settings;
-  f.token.value = s.token;
-  f.apiBase.value = s.apiBase;
-  f.qualifier.value = s.qualifier;
-  f.interval.value = s.interval;
-  f.notify.checked = s.notify;
-  f.demo.checked = s.demo;
-  if (platform.isTauri) {
-    platform.getAutostart().then((on) => { f.autostart.checked = !!on; }).catch(() => {});
-  }
-  $('#settingsModal').classList.remove('hidden');
-  f.token.focus();
-}
-function closeSettings() { $('#settingsModal').classList.add('hidden'); }
-
-async function ensureNotificationPermission() {
-  let ok = false;
-  try { ok = await platform.ensureNotificationPermission(); } catch { /* ignore */ }
-  if (!ok) toast('Notificações bloqueadas ou indisponíveis. Libere nas configurações do sistema/navegador.', { type: 'error' });
-  return ok;
-}
-
 // ---------------------------------------------------------------- eventos
 function bind() {
   document.querySelectorAll('[data-icon]').forEach((el) => { el.insertAdjacentHTML('afterbegin', icon(el.dataset.icon)); });
 
+  $('#loginForm').onsubmit = login;
   $('#menuBtn').onclick = () => $('#layout').classList.toggle('collapsed');
   $('#todayBtn').onclick = () => { setCursor(new Date()); closePopover(); renderAll(); };
   $('#prevBtn').onclick = () => shift(-1);
   $('#nextBtn').onclick = () => shift(1);
   $('#viewSelect').onchange = (e) => setView(e.target.value);
-  $('#syncBtn').onclick = sync;
-  $('#syncBtn2').onclick = sync;
-  $('#settingsBtn').onclick = openSettings;
+  $('#createBtn').onclick = (e) => { e.stopPropagation(); openPrDialog(); };
+  $('#avatar').onclick = (e) => {
+    e.stopPropagation();
+    if ($('#profileMenu').classList.contains('hidden')) openProfileMenu(); else closeProfileMenu();
+  };
+  $('#profileMenu').onclick = (e) => {
+    e.stopPropagation();
+    if (e.target.closest('[data-act="logout"]')) logout();
+  };
 
   const box = $('#searchBox');
   const input = $('#searchInput');
@@ -577,6 +737,7 @@ function bind() {
   };
 
   $('#calPanel').onclick = (e) => {
+    if (suppressClick) return;
     const ev = e.target.closest('[data-id]');
     if (ev) {
       e.stopPropagation();
@@ -592,56 +753,36 @@ function bind() {
     const a = e.target.closest('[data-act]');
     if (!a || !state.popId) return;
     const p = findPR(state.popId);
-    if (a.dataset.act === 'close') return closePopover();
-    if (a.dataset.act === 'toggle-seen') { setSeen(p, !isSeen(p)); renderAll(); }
-    if (a.dataset.act === 'open') {
-      if (platform.isTauri) { e.preventDefault(); platform.openUrl(p.url); }
-      setSeen(p, true);
-      setTimeout(renderAll, 0);
-    }
+    if (!p) return closePopover();
+    const act = a.dataset.act;
+    if (act === 'close') closePopover();
+    else if (act === 'edit') openPrDialog(p);
+    else if (act === 'delete') deletePR(p);
+    else if (act === 'copy') copyMessage(p);
+    else if (act === 'status') setStatus(p, a.dataset.status);
+    else if (act === 'open' && platform.isTauri) { e.preventDefault(); platform.openUrl(p.url); }
   };
 
-  $('#syncStatus').onclick = (e) => { if (e.target.closest('[data-open-settings]')) openSettings(); };
+  document.addEventListener('click', (e) => {
+    if (!e.target.closest('#popover')) closePopover();
+    if (!e.target.closest('#profileMenu')) closeProfileMenu();
+  });
+  window.addEventListener('resize', () => { closePopover(); closeProfileMenu(); });
 
-  document.addEventListener('click', (e) => { if (!e.target.closest('#popover')) closePopover(); });
-  window.addEventListener('resize', closePopover);
+  // diálogo
+  const pf = $('#prForm');
+  pf.onsubmit = savePrDialog;
+  pf.raw.oninput = () => { fillFromRaw(); renderPreview(); setPrError(null); };
+  pf.oninput = (e) => { if (e.target !== pf.raw) { renderPreview(); setPrError(null); } };
+  pf.status.onchange = renderPreview;
+  $('#prDelete').onclick = () => { const p = findPR(state.editing); closePrDialog(); if (p) deletePR(p); };
+  $('#prModal').onclick = (e) => { if (e.target.id === 'prModal' || e.target.closest('[data-close]')) closePrDialog(); };
 
-  $('#cancelSettings').onclick = closeSettings;
-  $('#settingsModal').onclick = (e) => { if (e.target.id === 'settingsModal') closeSettings(); };
-  $('#testNotifyBtn').onclick = async () => {
-    if (await ensureNotificationPermission()) {
-      await platform.notify('PR Agenda', 'As notificações estão funcionando 🎉');
-    }
-  };
-  $('#settingsForm').onsubmit = async (e) => {
-    e.preventDefault();
-    const f = e.target;
-    const before = JSON.stringify([state.settings.token, state.settings.apiBase, state.settings.qualifier, isDemo()]);
-    state.settings = {
-      token: f.token.value.trim(),
-      apiBase: f.apiBase.value.trim() || DEFAULTS.apiBase,
-      qualifier: f.qualifier.value.trim(),
-      interval: Math.min(120, Math.max(1, Number(f.interval.value) || 5)),
-      notify: f.notify.checked,
-      demo: f.demo.checked,
-    };
-    try {
-      await platform.setToken(state.settings.token);
-      if (platform.isTauri) await platform.setAutostart(f.autostart.checked);
-    } catch (err) {
-      toast(`Erro ao salvar: ${err}`, { type: 'error' });
-    }
-    saveSettings();
-    if (state.settings.notify) await ensureNotificationPermission();
-    closeSettings();
-    schedulePolling();
-    const after = JSON.stringify([state.settings.token, state.settings.apiBase, state.settings.qualifier, isDemo()]);
-    if (before !== after) { state.prs = []; demoTick = 0; sync(); } else renderAll();
-    toast('Configurações salvas.');
-  };
+  bindDrag();
 
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') { closePopover(); closeSettings(); return; }
+    if (e.key === 'Escape') { closePopover(); closeProfileMenu(); closePrDialog(); return; }
+    if (!state.profile || !$('#prModal').classList.contains('hidden')) return;
     if (e.target.closest('input, select, textarea') || e.ctrlKey || e.metaKey || e.altKey) return;
     const k = e.key.toLowerCase();
     if (k === 't') $('#todayBtn').click();
@@ -650,7 +791,6 @@ function bind() {
     else if (k === 'd') setView('day');
     else if (k === 'w' || k === 's') setView('week');
     else if (k === 'm') setView('month');
-    else if (k === 'r') sync();
     else if (k === '/') { e.preventDefault(); $('#searchBtn').click(); }
   });
 
@@ -660,23 +800,12 @@ function bind() {
     if (dayKey(new Date()) !== lastDay) { lastDay = dayKey(new Date()); renderAll(); return; }
     document.querySelectorAll('.now-line').forEach((el) => { el.style.top = `${nowTop()}px`; });
   }, 60e3);
-
-  // ao voltar para a aba, sincroniza se estiver desatualizado
-  document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState !== 'visible' || !state.lastSync) return;
-    if (Date.now() - state.lastSync > Math.max(1, Number(state.settings.interval) || 5) * 60e3) sync();
-  });
 }
 
-async function start() {
+function start() {
   bind();
-  if (platform.isTauri) {
-    document.body.classList.add('is-desktop');
-    try { state.settings.token = (await platform.getToken()) || ''; } catch { /* sem token */ }
-    platform.onTraySync(sync);
-  }
+  if (platform.isTauri) document.body.classList.add('is-desktop');
+  if (state.profile) loadPRs(); else showLogin();
   renderAll();
-  sync();
-  schedulePolling();
 }
 start();

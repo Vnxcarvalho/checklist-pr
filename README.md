@@ -1,13 +1,12 @@
 # PR Agenda
 
-App desktop (Tauri) com visual de calendário (dia / semana / mês) onde cada **Pull Request** vira um
-evento, com notificações nativas do Windows para PRs **não vistos** e **aprovados**.
+App desktop (Tauri) com visual de calendário (dia / semana / mês), no estilo do Google Calendar,
+onde cada **Pull Request** que você sobe vira um evento na agenda.
 
+- **Login local:** a pessoa entra uma vez (nome e e-mail) e o perfil fica salvo neste computador.
+  Só pede de novo depois de clicar no avatar → **Sair**. Os PRs ficam guardados por pessoa (pelo e-mail).
+- **Subir PR:** cole a mensagem que você mandou no Google Chat. O app monta o PR no padrão sozinho.
 - Fica rodando na **bandeja do sistema**: fechar a janela só a esconde.
-- Clique no ícone da bandeja para abrir; botão direito: *Abrir*, *Sincronizar agora*, *Sair*.
-- A dica do ícone mostra quantos PRs não foram vistos.
-- Opção de **iniciar com o Windows**, já minimizado na bandeja.
-- O token do GitHub fica no **Gerenciador de Credenciais do Windows** (não em arquivo nem localStorage).
 
 ## Pré-requisitos
 
@@ -56,45 +55,54 @@ Assim dá para rodar o binário direto pelo Cargo, com breakpoints no Rust.
 Para inspecionar o JavaScript, clique com o botão direito na janela do app → **Inspecionar**
 (DevTools do WebView2, disponível só no build de debug).
 
-## Conectar ao GitHub
+## Subir um PR
 
-1. Crie um token em *GitHub → Settings → Developer settings → Personal access tokens*.
-   - Fine-grained: leitura de **Pull requests** e **Metadata** nos repositórios/organização.
-   - Classic: escopo `repo`.
-2. No app, clique na engrenagem e cole o token. Para GitHub Enterprise, troque a URL da API.
-3. (Opcional) Filtro extra, ex.: `org:minha-empresa`.
-4. Use **Testar notificação**.
+1. Mande a mensagem do PR no Google Chat, como de costume, e copie essa mensagem.
+2. No app, clique em **Subir PR** e cole a mensagem no campo da esquerda. Essa é a única forma de
+   adicionar um PR: clicar na agenda não cria nada.
+3. Confira os campos que o app preencheu e clique em **Subir PR**.
 
-Sem token, o app roda em **modo demonstração** (dados fictícios; a cada sincronização chega um novo
-pedido de revisão, para testar as notificações).
+Formato da mensagem (linhas em branco e ordem das linhas não importam):
 
-## Agendas (categorias)
+```
+HiveControl.API
+[BE][FEAT] - Saúde em 5 níveis, fechamento de ciclo, governança, alinhamento, motor de cálculo e IA
+https://dev.azure.com/AzureDevOps-BNE/Data%20Lake/_git/HiveControl/pullrequest/41700
+@Sergio Roberto - Líder Escola de TI - BNE
+```
 
-| Agenda | Busca no GitHub | Horário do evento |
-|---|---|---|
-| Aguardando minha revisão | `review-requested:<você>` | quando sua revisão foi solicitada |
-| Mudanças solicitadas | `author:<você> review:changes_requested` | quando a mudança foi pedida |
-| Meus PRs aprovados | `author:<você> review:approved` | quando foi aprovado |
-| Meus PRs aguardando revisão | `author:<você> review:required` | quando o PR foi aberto |
+| O app lê | De onde |
+|---|---|
+| Repositório | a linha sem espaços (ou, se faltar, o nome que está no link) |
+| Tags | os `[..]` no começo do título (`BE`, `FEAT`) |
+| Título | o resto da linha das tags |
+| Link e número do PR | o link (`!41700`). Funciona com Azure DevOps e GitHub |
+| Projeto | o link (`Data Lake`) |
+| Revisores | as linhas com `@`. O cargo depois do ` - ` fica guardado, mas a agenda mostra só o nome |
 
-- **Não visto** = evento preenchido com bolinha; **visto** = só contorno.
-- Vira "visto" ao clicar em **Abrir PR** (abre no navegador padrão) ou **Marcar como visto**.
-  Se for re-solicitado ou re-aprovado, volta a ficar não visto e notifica de novo.
+- O evento entra no horário em que você subiu o PR (dá para mudar antes de salvar, ou arrastar depois).
+- Se o mesmo link já estiver na agenda, o app avisa em vez de duplicar.
+
+## Status (agendas)
+
+Cada status é uma agenda na lateral, que dá para mostrar ou esconder:
+**Aguardando revisão** · **Ajustes solicitados** · **Aprovados** · **Concluídos**.
+Troque o status clicando no evento e escolhendo nos botões. No mesmo lugar dá para **copiar a
+mensagem no padrão** (para mandar de novo no Chat), editar, excluir e abrir o PR.
 
 ## Atalhos
 
-`T` hoje · `J`/`K` próximo/anterior · `D`/`W`/`M` dia/semana/mês · `R` sincronizar · `/` pesquisar · `Esc` fechar
+`T` hoje · `J`/`K` próximo/anterior · `D`/`W`/`M` dia/semana/mês · `/` pesquisar · `Esc` fechar
 
 ## Estrutura
 
 ```
 public/                 interface (HTML/CSS/JS puro, sem build)
-  app.js                estado, renderização, notificações, polling
-  github.js             integração com a API do GitHub
-  platform.js           ponte Tauri ↔ navegador (token, notificação, bandeja, autostart)
-  demo.js               dados de demonstração
+  app.js                login local, agenda, diálogo "Subir PR", status
+  parse.js              leitura da mensagem do Chat e montagem do padrão
+  platform.js           ponte Tauri ↔ navegador (abrir links, bandeja)
 src-tauri/
-  src/main.rs           bandeja, fechar-para-bandeja, token no cofre do Windows
+  src/main.rs           bandeja, fechar-para-bandeja
   tauri.conf.json       janela, CSP, instalador
   capabilities/         permissões dos plugins
 server.js               servidor estático para o modo navegador

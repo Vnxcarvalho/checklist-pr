@@ -18,10 +18,8 @@
     <div class="spacer"></div>
     <div class="search" id="searchBox">
       <button class="icon-btn" id="searchBtn" title="Pesquisar (/)" data-icon="search"></button>
-      <input id="searchInput" type="search" placeholder="Pesquisar título, repositório ou autor" />
+      <input id="searchInput" type="search" placeholder="Pesquisar título, repositório ou revisor" />
     </div>
-    <button class="icon-btn" id="syncBtn" title="Sincronizar agora (R)" data-icon="refresh"></button>
-    <button class="icon-btn" id="settingsBtn" title="Configurações" data-icon="settings"></button>
     <div class="select-wrap">
       <select id="viewSelect" class="pill-btn" title="Visualização">
         <option value="day">Dia</option>
@@ -29,19 +27,21 @@
         <option value="month">Mês</option>
       </select>
     </div>
-    <div class="avatar" id="avatar" title=""></div>
+    <button class="avatar" id="avatar" title=""></button>
   </header>
 
   <div class="layout" id="layout">
     <aside class="sidebar">
-      <button class="create-btn" id="syncBtn2"><span data-icon="refresh"></span>Sincronizar</button>
+      <button class="create-btn" id="createBtn" title="Subir PR">
+        <svg class="plus" viewBox="0 0 36 36" aria-hidden="true"><path fill="#34A853" d="M16 16v14h4V20z"/><path fill="#4285F4" d="M30 16H20l-4 4h14z"/><path fill="#FBBC05" d="M6 16v4h10l4-4z"/><path fill="#EA4335" d="M20 16V6h-4v14z"/></svg>
+        <span>Subir PR</span>
+      </button>
       <div class="mini-cal" id="miniCal"></div>
       <section class="side-section">
         <h3>Minhas agendas</h3>
         <ul class="cal-list" id="calList"></ul>
       </section>
       <section class="side-section" id="stats"></section>
-      <div class="sync-status" id="syncStatus"></div>
     </aside>
     <main class="main">
       <div class="cal-panel" id="calPanel"></div>
@@ -50,37 +50,61 @@
 
   <div class="popover hidden" id="popover" role="dialog"></div>
 
-  <div class="modal-backdrop hidden" id="settingsModal">
-    <form class="modal" id="settingsForm">
-      <h2>Configurações</h2>
-      <label class="field">
-        <span>Token de acesso pessoal do GitHub</span>
-        <input type="password" name="token" autocomplete="off" placeholder="ghp_… ou github_pat_…" />
-        <small>Precisa de leitura em <b>Pull requests</b> e <b>Metadata</b> (fine-grained) ou escopo <code>repo</code> (classic).
-          <span class="web-only">Fica salvo só neste navegador.</span>
-          <span class="desktop-only">Fica guardado no Gerenciador de Credenciais do Windows.</span></small>
-      </label>
-      <label class="field">
-        <span>URL da API</span>
-        <input type="url" name="apiBase" placeholder="https://api.github.com" />
-        <small>Para GitHub Enterprise: <code>https://SEU_HOST/api/v3</code></small>
-      </label>
-      <label class="field">
-        <span>Filtro extra da busca (opcional)</span>
-        <input type="text" name="qualifier" placeholder="org:minha-empresa  ou  repo:org/repo" />
-      </label>
-      <label class="field">
-        <span>Sincronizar a cada (minutos)</span>
-        <input type="number" name="interval" min="1" max="120" />
-      </label>
-      <label class="check"><input type="checkbox" name="notify" /> Notificações <span class="web-only">do navegador</span><span class="desktop-only">do Windows</span></label>
-      <label class="check desktop-only"><input type="checkbox" name="autostart" /> Iniciar com o Windows (minimizado na bandeja)</label>
-      <label class="check"><input type="checkbox" name="demo" /> Modo demonstração (dados fictícios)</label>
+  <!-- menu do perfil -->
+  <div class="popover profile-menu hidden" id="profileMenu" role="menu"></div>
+
+  <!-- login local: feito uma vez, fica salvo neste computador -->
+  <div class="login-screen hidden" id="loginScreen">
+    <form class="login-card" id="loginForm" autocomplete="on">
+      <img src="icon.svg" alt="" class="login-logo" />
+      <h2>Entrar no PR Agenda</h2>
+      <p class="muted">Seu perfil fica salvo neste computador. Você só entra de novo se clicar em Sair.</p>
+      <label class="field"><span>Nome</span><input name="name" required autocomplete="name" placeholder="Como aparece no Chat" /></label>
+      <label class="field"><span>E-mail</span><input name="email" type="email" required autocomplete="email" placeholder="voce@empresa.com.br" /></label>
+      <div class="login-error hidden" id="loginError"></div>
+      <button type="submit" class="btn primary block">Entrar</button>
+    </form>
+  </div>
+
+  <!-- subir PR: cola a mensagem do Chat e o app monta o padrão -->
+  <div class="modal-backdrop hidden" id="prModal">
+    <form class="modal pr-modal" id="prForm" autocomplete="off" novalidate>
+      <div class="pr-head">
+        <button type="button" class="icon-btn" data-close title="Fechar (Esc)" data-icon="close"></button>
+        <h2 id="prModalTitle">Subir PR</h2>
+      </div>
+
+      <div class="pr-cols">
+        <div class="pr-paste">
+          <label class="field">
+            <span>Cole aqui a mensagem que você mandou no Google Chat</span>
+            <textarea name="raw" rows="12" spellcheck="false" placeholder="HiveControl.API&#10;&#10;[BE][FEAT] - Título do PR&#10;&#10;https://dev.azure.com/.../pullrequest/41700&#10;&#10;@Nome do revisor"></textarea>
+          </label>
+          <small class="muted">Os campos ao lado se preenchem sozinhos. Confira e ajuste se precisar.</small>
+        </div>
+
+        <div class="pr-fields">
+          <div class="pr-preview" id="prPreview"></div>
+          <label class="field"><span>Repositório</span><input name="repo" required spellcheck="false" /></label>
+          <label class="field"><span>Tags</span><input name="tags" placeholder="BE, FEAT" spellcheck="false" /></label>
+          <label class="field"><span>Título</span><input name="title" required /></label>
+          <label class="field"><span>Link do PR</span><input name="url" type="url" required spellcheck="false" /></label>
+          <label class="field"><span>Revisores</span><input name="reviewers" placeholder="Nome - cargo; outro nome" /></label>
+          <div class="pr-when">
+            <label class="field"><span>Data</span><input type="date" name="date" required /></label>
+            <label class="field"><span>Hora</span><input type="time" name="time" required /></label>
+            <label class="field"><span>Status</span><select name="status" id="prStatus"></select></label>
+          </div>
+        </div>
+      </div>
+
+      <div class="pr-error hidden" id="prError"></div>
+
       <div class="modal-actions">
-        <button type="button" class="btn text" id="testNotifyBtn">Testar notificação</button>
+        <button type="button" class="btn text danger hidden" id="prDelete">Excluir</button>
         <div class="spacer"></div>
-        <button type="button" class="btn text" id="cancelSettings">Cancelar</button>
-        <button type="submit" class="btn primary">Salvar</button>
+        <button type="button" class="btn text" data-close>Cancelar</button>
+        <button type="submit" class="btn primary" id="prSave">Subir PR</button>
       </div>
     </form>
   </div>

@@ -1,0 +1,98 @@
+// Lê a mensagem que a pessoa manda no Google Chat e extrai os dados do PR.
+//
+// Formato esperado (a ordem das linhas pode variar, linhas em branco são ignoradas):
+//   HiveControl.API                                   <- repositório
+//   [BE][FEAT] - Saúde em 5 níveis, ...               <- tags + título
+//   https://dev.azure.com/org/projeto/_git/repo/pullrequest/41700
+//   @Sergio Roberto - Líder Escola de TI - BNE        <- revisor(es)
+
+const URL_RE = /https?:\/\/[^\s<>"]+/;
+const TAGS_RE = /^((?:\s*\[[^\]]+\])+)\s*[-–—:]?\s*(.*)$/;
+
+export function parseChatMessage(text) {
+  const lines = String(text || '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  const out = { repo: '', tags: [], title: '', url: '', number: null, project: '', reviewers: [] };
+  const rest = [];
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const m = line.match(URL_RE);
+    if (m && !out.url) {
+      out.url = m[0].replace(/[).,;>]+$/, '');
+      // o que sobrar na linha do link (ex.: "@ana @bia") volta para ser lido como linha própria
+      const leftover = line.replace(m[0], '').trim();
+      if (leftover) lines.splice(i + 1, 0, leftover);
+      continue;
+    }
+    if (line.startsWith('@')) {
+      out.reviewers.push(...line.split(/\s*(?=@)/).map((s) => s.replace(/^@+/, '').trim()).filter(Boolean));
+      continue;
+    }
+    rest.push(line);
+  }
+
+  Object.assign(out, parseUrl(out.url));
+
+  // título: a linha com [TAGS]; sem tags, a linha mais longa que não pareça nome de repositório
+  let ti = rest.findIndex((l) => TAGS_RE.test(l));
+  if (ti < 0) {
+    const candidates = rest.map((l, i) => ({ l, i })).filter(({ l }) => !looksLikeRepo(l));
+    if (candidates.length) ti = candidates.sort((a, b) => b.l.length - a.l.length)[0].i;
+  }
+  if (ti >= 0) {
+    const { tags, title } = splitTags(rest[ti]);
+    out.tags = tags;
+    out.title = title;
+  }
+
+  // repositório: primeira linha que sobrou; se não houver, o nome que está no link
+  const repoLine = rest.find((l, i) => i !== ti);
+  out.repo = repoLine || out.urlRepo || '';
+  delete out.urlRepo;
+  return out;
+}
+
+/** "[BE][FEAT] - Título" -> { tags: ['BE', 'FEAT'], title: 'Título' } */
+export function splitTags(line) {
+  const m = String(line || '').match(TAGS_RE);
+  if (!m) return { tags: [], title: String(line || '').trim() };
+  const tags = [...m[1].matchAll(/\[([^\]]+)\]/g)].map((t) => t[1].trim().toUpperCase()).filter(Boolean);
+  return { tags, title: m[2].trim() };
+}
+
+/** Número do PR, projeto e repositório a partir do link (Azure DevOps ou GitHub). */
+export function parseUrl(url) {
+  const r = { number: null, project: '', urlRepo: '' };
+  if (!url) return r;
+  let u;
+  try { u = new URL(url); } catch { return r; }
+  const parts = u.pathname.split('/').filter(Boolean).map((p) => { try { return decodeURIComponent(p); } catch { return p; } });
+
+  const pr = parts.indexOf('pullrequest');
+  const git = parts.indexOf('_git');
+  if (pr >= 0 || git >= 0) {
+    // dev.azure.com/{org}/{projeto}/_git/{repo}/pullrequest/{n}  ou  {org}.visualstudio.com/{projeto}/_git/...
+    if (pr >= 0 && /^\d+$/.test(parts[pr + 1] || '')) r.number = Number(parts[pr + 1]);
+    if (git >= 0) { r.urlRepo = parts[git + 1] || ''; r.project = parts[git - 1] || ''; }
+    return r;
+  }
+  const pull = parts.findIndex((p) => p === 'pull' || p === 'pulls');
+  if (pull >= 2) {
+    // github.com/{dono}/{repo}/pull/{n}
+    if (/^\d+$/.test(parts[pull + 1] || '')) r.number = Number(parts[pull + 1]);
+    r.urlRepo = parts[pull - 1];
+    r.project = parts[pull - 2];
+  }
+  return r;
+}
+
+const looksLikeRepo = (l) => !/\s/.test(l) && /^[\w.\-/]+$/.test(l);
+
+/** Nome do revisor sem o cargo: "Sergio Roberto - Líder Escola de TI - BNE" -> "Sergio Roberto" */
+export const reviewerName = (s) => String(s).split(/\s+[-–—]\s+/)[0].trim();
+
+/** Monta a mensagem no padrão, pronta para colar no Chat de novo. */
+export function formatMessage(pr) {
+  const tags = pr.tags?.length ? pr.tags.map((t) => `[${t}]`).join('') + ' - ' : '';
+  return [pr.repo, `${tags}${pr.title}`, pr.url, ...(pr.reviewers || []).map((r) => `@${r}`)].filter(Boolean).join('\n\n');
+}
