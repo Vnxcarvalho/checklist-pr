@@ -1,15 +1,10 @@
 {
   "name": "pr-agenda",
   "version": "1.0.0",
-  "description": "Agenda estilo calendário para acompanhar PRs não vistos e aprovados, com notificações.",
+  "description": "Agenda estilo calendário para acompanhar PRs não vistos e aprovados.",
   "private": true,
   "scripts": {
-    "dev": "tauri dev",
-    "build": "tauri build",
-    "icons": "tauri icon public/icon.svg",
-    "web": "node server.js"
-  },
-  "devDependencies": {
-    "@tauri-apps/cli": "^2"
+    "dev": "node server.js",
+    "start": "node server.js"
   }
 }

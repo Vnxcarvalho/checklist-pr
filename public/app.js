@@ -1,5 +1,4 @@
 import { parseChatMessage, splitTags, parseUrl, reviewerName, formatMessage } from './parse.js';
-import { platform } from './platform.js';
 
 // ---------------------------------------------------------------- constantes
 // cada status do PR é uma "agenda", como no Google Calendar
@@ -760,7 +759,6 @@ function bind() {
     else if (act === 'delete') deletePR(p);
     else if (act === 'copy') copyMessage(p);
     else if (act === 'status') setStatus(p, a.dataset.status);
-    else if (act === 'open' && platform.isTauri) { e.preventDefault(); platform.openUrl(p.url); }
   };
 
   document.addEventListener('click', (e) => {
@@ -804,7 +802,6 @@ function bind() {
 
 function start() {
   bind();
-  if (platform.isTauri) document.body.classList.add('is-desktop');
   if (state.profile) loadPRs(); else showLogin();
   renderAll();
 }

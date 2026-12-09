@@ -27,8 +27,6 @@ html, body {
 }
 button { font: inherit; color: inherit; }
 .hidden { display: none !important; }
-body:not(.is-desktop) .desktop-only { display: none !important; }
-body.is-desktop .web-only { display: none !important; }
 .spacer { flex: 1; }
 svg.i { width: 24px; height: 24px; fill: currentColor; display: block; }
 
