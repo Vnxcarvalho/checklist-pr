@@ -6,7 +6,7 @@ onde cada **Pull Request** que você sobe vira um evento na agenda.
 Publicado na Vercel: https://pr-agenda-alan-carvalhos-projects-08d05c62.vercel.app
 
 - **Login com Google:** os PRs ficam salvos no Supabase (Postgres) e aparecem em qualquer computador.
-- **Subir PR:** cole a mensagem que você mandou no Google Chat. O site monta o PR no padrão sozinho.
+- **Pull Request:** cole a mensagem que você mandou no Google Chat. O site monta o PR no padrão sozinho.
 - **Revisores:** cada `@Nome` da mensagem é ligado à conta de quem já entrou no site. Só esses revisores
   veem o PR junto com o autor, e **só eles podem aprová-lo ou reprová-lo**. O autor nunca aprova nem
   reprova o próprio PR.
@@ -65,18 +65,18 @@ O botão **Criar** abre um menu com três tipos. Todos seguem a mesma regra de a
 
 | Tipo | Campos | Link |
 |---|---|---|
-| **Subir PR** | repositório, título, link do PR, revisores | obrigatório |
-| **Release de PRD** | sistema, o que vai para produção, aprovadores | opcional |
-| **Requisição para o DBA** | banco/servidor, o que precisa ser feito, DBA responsável | opcional |
+| **Pull Request** | repositório, título, link do PR, revisores | obrigatório |
+| **Release PRD** | sistema, o que vai para produção, aprovadores | opcional |
+| **Requisição DBA** | banco/servidor, o que precisa ser feito, DBA responsável | opcional |
 
-A lateral tem um filtro **Tipo** para mostrar ou esconder cada um. Atalho: **C** abre "Subir PR".
+A lateral tem um filtro **Tipo** para mostrar ou esconder cada um. Atalho: **C** abre "Pull Request".
 
 ## Subir um PR
 
 1. Mande a mensagem do PR no Google Chat, como de costume, e copie essa mensagem.
-2. No site, clique em **Subir PR** e cole a mensagem no campo da esquerda. Essa é a única forma de
+2. No site, clique em **Pull Request** e cole a mensagem no campo da esquerda. Essa é a única forma de
    adicionar um PR: clicar na agenda não cria nada.
-3. Confira os campos que o site preencheu e clique em **Subir PR**.
+3. Confira os campos que o site preencheu e clique em **Enviar**.
 
 Formato da mensagem (linhas em branco e ordem das linhas não importam):
 

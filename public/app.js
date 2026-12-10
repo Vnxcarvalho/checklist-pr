@@ -13,19 +13,19 @@ const CATS = {
 // tipos de item que dá para criar; todos seguem a mesma regra: só quem foi marcado aprova ou reprova
 const KINDS = {
   pr: {
-    label: 'PRs', short: 'PR', create: 'Subir PR', edit: 'Editar PR', color: '#a8c7fa',
+    label: 'PRs', short: 'PR', create: 'Pull Request', edit: 'Editar PR', color: '#a8c7fa',
     sent: 'PR enviado', updated: 'PR atualizado.', removed: 'PR removido da agenda.',
     repo: 'Repositório', title: 'Título', url: 'Link do PR', urlRequired: true, reviewers: 'Revisores', open: 'Abrir PR',
     placeholder: 'Repositório\n\nFEAT/FIX - FE/BE - Título do PR\n\nhttps://dev.azure.com/.../pullrequest/00000\n\n@Nome do revisor',
   },
   release: {
-    label: 'Releases de PRD', short: 'Release', create: 'Release de PRD', edit: 'Editar release de PRD', color: '#fdd663',
+    label: 'Releases PRD', short: 'Release', create: 'Release PRD', edit: 'Editar release de PRD', color: '#fdd663',
     sent: 'Release de PRD enviada', updated: 'Release de PRD atualizada.', removed: 'Release de PRD removida da agenda.',
     repo: 'Sistema / repositório', title: 'O que vai para produção', url: 'Link da release (opcional)', reviewers: 'Aprovadores', open: 'Abrir link',
     placeholder: 'Sistema\n\nRelease 1.4.0 - o que vai para produção\n\nhttps://dev.azure.com/.../_release (opcional)\n\n@Nome de quem aprova',
   },
   dba: {
-    label: 'Requisições para o DBA', short: 'DBA', create: 'Requisição para o DBA', edit: 'Editar requisição para o DBA', color: '#78d9ec',
+    label: 'Requisições para o DBA', short: 'DBA', create: 'Requisição DBA', edit: 'Editar requisição para o DBA', color: '#78d9ec',
     sent: 'Requisição para o DBA enviada', updated: 'Requisição atualizada.', removed: 'Requisição removida da agenda.',
     repo: 'Banco / servidor', title: 'O que precisa ser feito', url: 'Link do chamado ou script (opcional)', reviewers: 'DBA responsável', open: 'Abrir link',
     placeholder: 'Banco / servidor\n\nO que precisa ser feito (ex.: rodar script de índice)\n\nhttps://... chamado ou script (opcional)\n\n@Nome do DBA',
