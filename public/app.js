@@ -1,4 +1,4 @@
-import { parseChatMessage, splitTags, parseUrl, reviewerName, formatMessage } from './parse.js';
+import { parseChatMessage, splitTags, parseUrl, reviewerName, formatMessage, splitSqlScript, detectSqlDialect } from './parse.js';
 import * as db from './db.js';
 
 // ---------------------------------------------------------------- constantes
@@ -21,14 +21,14 @@ const KINDS = {
   release: {
     label: 'Releases PRD', short: 'Release', create: 'Release PRD', edit: 'Editar release de PRD', color: '#fdd663',
     sent: 'Release de PRD enviada', updated: 'Release de PRD atualizada.', removed: 'Release de PRD removida da agenda.',
-    repo: 'Sistema / repositório', title: 'O que vai para produção', url: 'Link da release (opcional)', reviewers: 'Aprovadores', open: 'Abrir link',
-    placeholder: 'Sistema\n\nRelease 1.4.0 - o que vai para produção\n\nhttps://dev.azure.com/.../_release (opcional)\n\n@Nome de quem aprova',
+    repo: 'Sistema / repositório', title: 'O que vai para produção', noTitle: true, url: 'Link da release (opcional)', reviewers: 'Aprovadores', open: 'Abrir link',
+    placeholder: 'Sistema\n\nhttps://dev.azure.com/.../_release (opcional)\n\n@Nome de quem aprova',
   },
   dba: {
     label: 'Requisições para o DBA', short: 'DBA', create: 'Requisição DBA', edit: 'Editar requisição para o DBA', color: '#78d9ec',
     sent: 'Requisição para o DBA enviada', updated: 'Requisição atualizada.', removed: 'Requisição removida da agenda.',
-    repo: 'Banco / servidor', title: 'O que precisa ser feito', url: 'Link do chamado ou script (opcional)', reviewers: 'DBA responsável', open: 'Abrir link',
-    placeholder: 'Banco / servidor\n\nO que precisa ser feito (ex.: rodar script de índice)\n\nhttps://... chamado ou script (opcional)\n\n@Nome do DBA',
+    repo: 'Banco / servidor', title: 'O que precisa ser feito', url: 'Link do chamado ou script (opcional)', reviewers: 'Revisores', titleOptional: true, open: 'Abrir link', sql: true,
+    placeholder: 'Cole aqui o script SQL completo que deve ser executado. O tipo de banco (PostgreSQL ou SQL Server) é identificado automaticamente.', rawLabel: 'Script SQL a ser executado pelo DBA',
   },
 };
 const kindOf = (p) => KINDS[p?.kind] || KINDS.pr;
@@ -73,6 +73,7 @@ const pad = (n) => String(n).padStart(2, '0');
 const toDateInput = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 const toTimeInput = (d) => `${pad(d.getHours())}:${pad(d.getMinutes())}`;
 const firstName = (s) => String(s || '').split(' ')[0];
+const DIALECT_NAME = { POSTGRES: 'PostgreSQL', 'SQL SERVER': 'SQL Server' };
 const tagsText = (p) => (p.tags?.length ? p.tags.map((t) => `[${t}]`).join('') + ' ' : '');
 const prRef = (p) => (p.number && (p.kind || 'pr') === 'pr' ? `!${p.number} ` : '');
 const kindBadge = (p) => ((p.kind || 'pr') === 'pr' ? '' : `<span class="kind-badge" style="--k:${kindOf(p).color}">${kindOf(p).short}</span>`);
@@ -644,7 +645,62 @@ function matchUser(reviewer) {
   if (exact.length === 1) return exact[0].uid;
   const tokens = key.split(' ');
   const partial = others.filter((u) => { const t = (u.nameKey || '').split(' '); return tokens.every((x) => t.includes(x)); });
-  return partial.length === 1 ? partial[0].uid : '';
+  if (partial.length) return partial.length === 1 ? partial[0].uid : '';
+  // nome ainda sendo digitado ("Ser" → Sergio Roberto): liga se só uma conta começar assim
+  const prefix = usersByPrefix(key);
+  return prefix.length === 1 ? prefix[0].uid : '';
+}
+
+/** Contas (menos a sua) em que cada palavra digitada é o começo de uma palavra do nome. */
+function usersByPrefix(key) {
+  const tokens = key.split(' ').filter(Boolean);
+  if (!tokens.length) return [];
+  return state.users
+    .filter((u) => u.uid !== state.profile.uid)
+    .filter((u) => { const t = (u.nameKey || '').split(' '); return tokens.every((x) => t.some((w) => w.startsWith(x))); })
+    .sort((a, b) => a.name.localeCompare(b.name));
+}
+
+// ---- sugestões enquanto digita no campo de revisores / aprovadores
+/** Trecho do campo onde está o cursor (os nomes são separados por ";" ou quebra de linha). */
+function reviewerSegment(input) {
+  const v = input.value;
+  const caret = input.selectionStart ?? v.length;
+  const start = Math.max(v.lastIndexOf(';', caret - 1), v.lastIndexOf('\n', caret - 1)) + 1;
+  const ends = [v.indexOf(';', caret), v.indexOf('\n', caret)].filter((i) => i >= 0);
+  const end = ends.length ? Math.min(...ends) : v.length;
+  return { start, end, text: v.slice(start, end) };
+}
+
+function renderReviewerSuggest() {
+  const input = $('#prForm').reviewers;
+  const box = $('#revSuggest');
+  const seg = reviewerSegment(input);
+  const key = db.nameKey(reviewerName(seg.text.replace(/^\s*@+/, '')));
+  const list = document.activeElement === input && key
+    ? usersByPrefix(key).filter((u) => u.nameKey !== key).slice(0, 6) : [];
+  state.revSuggest = { list, active: 0 };
+  box.classList.toggle('hidden', !list.length);
+  box.innerHTML = list.map((u, i) => `<button type="button" class="rs-item${i ? '' : ' active'}" data-uid="${esc(u.uid)}">
+      <span class="rs-name">${esc(u.name)}</span><span class="rs-mail">${esc(u.email)}</span></button>`).join('');
+}
+
+function pickReviewerSuggest(uid) {
+  const u = state.users.find((x) => x.uid === uid);
+  if (!u) return;
+  const input = $('#prForm').reviewers;
+  const { start, end } = reviewerSegment(input);
+  const v = input.value;
+  const before = v.slice(0, start).replace(/\s*$/, start ? ' ' : '');
+  const after = v.slice(end);
+  const insert = after.trim() ? u.name : `${u.name}; `;
+  input.value = before + insert + after;
+  const pos = (before + insert).length;
+  input.setSelectionRange(pos, pos);
+  state.reviewerPick.set(u.name, u.uid);
+  $('#revSuggest').classList.add('hidden');
+  renderPreview();
+  renderReviewerMatch();
 }
 
 /** Conta escolhida para cada revisor: a escolha manual, se houver; senão, a encontrada pelo nome. */
@@ -683,14 +739,28 @@ function openPrDialog(init = {}) {
   const K = KINDS[state.editKind];
   $('#lblRepo').textContent = K.repo;
   $('#lblTitle').textContent = K.title;
+  // Release PRD não tem campo de título: o item usa o nome do sistema
+  $('#lblTitle').closest('label').classList.toggle('hidden', !!K.noTitle);
+  f.title.required = !K.noTitle;
+  // Requisição DBA: escolha do banco (vem do script colado, mas dá para trocar)
+  // na Requisição DBA o "Banco / servidor" é a lista PostgreSQL / SQL Server, no lugar do texto
+  $('#dbField').classList.toggle('hidden', !K.sql);
+  $('#lblRepo').closest('label').classList.toggle('hidden', !!K.sql);
+  f.repo.required = !K.sql;
+  f.db.value = (init.tags || []).find((t) => DIALECT_NAME[t]) || '';
   $('#lblUrl').textContent = K.url;
   $('#lblReviewers').textContent = K.reviewers;
+  // Requisição DBA não tem DBA responsável marcado
+  $('#lblReviewers').closest('label').classList.toggle('hidden', !!K.noReviewers);
+  $('#lblTitle').textContent = K.title + (K.titleOptional ? ' (opcional)' : '');
+  if (K.titleOptional) f.title.required = false;
   f.raw.placeholder = K.placeholder;
+  $('#lblRaw').textContent = K.rawLabel || 'Cole aqui a mensagem que você mandou no Google Chat';
   state.reviewerPick = new Map((existing?.reviewers || []).map((r, i) => [r, existing.reviewerLinks?.[i] || '']));
   const t = new Date(init.time || Date.now());
   f.raw.value = init.raw || '';
   f.repo.value = init.repo || '';
-  f.title.value = tagsText(init) + (init.title || '');
+  f.title.value = tagsText({ tags: (init.tags || []).filter((t) => !(K.sql && DIALECT_NAME[t])) }) + (init.title || '');
   f.url.value = init.url || '';
   f.reviewers.value = (init.reviewers || []).join('; ');
   f.date.value = toDateInput(t);
@@ -723,11 +793,33 @@ function setPrError(msg) {
 }
 
 /** Preenche os campos a partir da mensagem colada. */
+
 function fillFromRaw() {
   const f = $('#prForm');
-  const p = parseChatMessage(f.raw.value);
-  f.repo.value = p.repo;
-  f.title.value = tagsText(p) + p.title;
+  const K = KINDS[state.editKind];
+  // Requisição DBA: o script colado não entra no título; dele só sai o tipo do banco
+  const { message, script } = K?.sql ? splitSqlScript(f.raw.value) : { message: f.raw.value, script: '' };
+  const p = parseChatMessage(message);
+  if (script) {
+    const dialect = detectSqlDialect(script);
+    if (dialect) f.db.value = dialect;
+  }
+  if (K?.sql) {
+    // Requisição DBA: do colado saem o banco, o link e os @revisores; "O que precisa ser feito" quem preenche é a pessoa
+    const typed = p.tags.find((t) => DIALECT_NAME[t]);
+    if (typed && !script) f.db.value = typed;
+    f.url.value = p.url;
+    f.reviewers.value = p.reviewers.join('; ');
+    return;
+  }
+  if (KINDS[state.editKind]?.noTitle) {
+    // sem campo de título: a linha que o leitor tomaria por título é o próprio sistema
+    f.repo.value = p.repo || p.title;
+    f.title.value = '';
+  } else {
+    f.repo.value = p.repo;
+    f.title.value = tagsText(p) + p.title;
+  }
   f.url.value = p.url;
   f.reviewers.value = p.reviewers.join('; ');
 }
@@ -739,19 +831,23 @@ function readPrForm() {
   const t = new Date(y, m - 1, d, hh, mm);
   // aceita também "[BE][FEAT] - Título" digitado direto no campo de título
   const fromTitle = splitTags(f.title.value);
-  const tags = fromTitle.tags;
+  const isSql = !!KINDS[state.editKind]?.sql;
+  // o banco escolhido vira etiqueta [POSTGRES] / [SQL SERVER] no item
+  const tags = isSql ? [...fromTitle.tags.filter((t) => !DIALECT_NAME[t]), ...(f.db.value ? [f.db.value] : [])] : fromTitle.tags;
   const url = f.url.value.trim();
   const isPR = state.editKind === 'pr';
   const { number, project } = isPR ? parseUrl(url) : { number: null, project: '' };
   return {
     kind: state.editKind,
-    repo: f.repo.value.trim(),
+    repo: isSql ? DIALECT_NAME[f.db.value] || '' : f.repo.value.trim(),
     tags,
-    title: fromTitle.title,
+    // sem título: Release PRD usa o sistema; Requisição DBA usa "Script <banco>"
+    title: fromTitle.title || (KINDS[state.editKind]?.noTitle ? f.repo.value.trim()
+      : isSql && f.db.value ? `Script ${DIALECT_NAME[f.db.value]}` : ''),
     url,
     number,
     project,
-    reviewers: f.reviewers.value.split(/\s*;\s*|\n/).map((r) => r.replace(/^@+/, '').trim()).filter(Boolean),
+    reviewers: KINDS[state.editKind]?.noReviewers ? [] : f.reviewers.value.split(/\s*;\s*|\n/).map((r) => r.replace(/^@+/, '').trim()).filter(Boolean),
     status: f.status.value,
     time: isNaN(t) ? '' : t.toISOString(),
     raw: f.raw.value,
@@ -762,11 +858,13 @@ function readPrForm() {
 function renderPreview() {
   const d = readPrForm();
   const c = CATS[d.status] || CATS.review;
-  $('#prPreview').innerHTML = d.title || d.repo || d.url
+  // Requisição DBA: o cartão aparece desde o início, só com a etiqueta DBA, até colar o script
+  const sqlEmpty = KINDS[d.kind]?.sql && !d.title && !d.repo && !d.url;
+  $('#prPreview').innerHTML = d.title || d.repo || d.url || sqlEmpty
     ? `<div class="pv" style="--c:${c.color}">
         ${d.tags.length ? `<div class="pop-tags">${d.tags.map((t) => `<span class="tag-chip">${esc(t)}</span>`).join('')}</div>` : ''}
-        <div class="pv-title">${kindBadge(d)}${esc(prRef(d) + (d.title || '(sem título)'))}</div>
-        <div class="pv-sub">${esc(d.repo || 'repositório?')}${d.reviewers.length ? ' · ' + esc(d.reviewers.map(reviewerName).join(', ')) : ''}</div>
+        <div class="pv-title">${kindBadge(d)}${sqlEmpty ? '' : esc(prRef(d) + (d.title || '(sem título)'))}</div>
+        ${sqlEmpty ? '' : `<div class="pv-sub">${esc(d.repo || 'repositório?')}${d.reviewers.length ? ' · ' + esc(d.reviewers.map(reviewerName).join(', ')) : ''}</div>`}
       </div>`
     : '<div class="pv empty">A prévia aparece aqui quando você colar a mensagem.</div>';
 }
@@ -775,7 +873,8 @@ function validate(d) {
   const K = kindOf(d);
   if (!d.url && K.urlRequired) return 'Não encontrei o link do PR na mensagem.';
   if (d.url && !/^https?:\/\//.test(d.url)) return 'O link precisa começar com http(s)://.';
-  if (!d.title) return `Preencha "${K.title}".`;
+  if (!d.title && !K.titleOptional) return `Preencha "${K.title}".`;
+  if (K.sql && !d.tags.some((t) => DIALECT_NAME[t])) return `Escolha "${K.repo}": PostgreSQL ou SQL Server.`;
   if (!d.repo) return `Preencha "${K.repo}".`;
   if (!d.time) return 'Data ou hora inválida.';
   const dup = d.url && state.prs.find((p) => p.url === d.url && (p.kind || 'pr') === d.kind && p.id !== state.editing);
@@ -1004,8 +1103,35 @@ function bind() {
   pf.oninput = (e) => {
     if (e.target === pf.raw || e.target.dataset.rev) return;
     renderPreview();
-    if (e.target === pf.reviewers) renderReviewerMatch();
+    if (e.target === pf.reviewers) { renderReviewerMatch(); renderReviewerSuggest(); }
     setPrError(null);
+  };
+  pf.reviewers.onfocus = renderReviewerSuggest;
+  pf.reviewers.onclick = renderReviewerSuggest;
+  pf.reviewers.onblur = () => $('#revSuggest').classList.add('hidden');
+  pf.reviewers.onkeydown = (e) => {
+    const box = $('#revSuggest');
+    const sg = state.revSuggest;
+    if (box.classList.contains('hidden') || !sg?.list.length) return;
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      sg.active = (sg.active + (e.key === 'ArrowDown' ? 1 : -1) + sg.list.length) % sg.list.length;
+      box.querySelectorAll('.rs-item').forEach((b, i) => b.classList.toggle('active', i === sg.active));
+    } else if (e.key === 'Enter' || e.key === 'Tab') {
+      e.preventDefault();
+      pickReviewerSuggest(sg.list[sg.active].uid);
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      box.classList.add('hidden');
+    }
+  };
+  // mousedown para não tirar o foco do campo antes do clique
+  $('#revSuggest').onmousedown = (e) => {
+    const b = e.target.closest('.rs-item');
+    if (!b) return;
+    e.preventDefault();
+    pickReviewerSuggest(b.dataset.uid);
   };
   pf.status.onchange = renderPreview;
   $('#reviewerMatch').onchange = (e) => {

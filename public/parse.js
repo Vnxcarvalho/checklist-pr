@@ -96,3 +96,49 @@ export function formatMessage(pr) {
   const tags = pr.tags?.length ? pr.tags.map((t) => `[${t}]`).join('') + ' - ' : '';
   return [pr.repo, `${tags}${pr.title}`, pr.url, ...(pr.reviewers || []).map((r) => `@${r}`)].filter(Boolean).join('\n\n');
 }
+
+// ---- Requisição DBA: script SQL colado na mensagem
+const SQL_START = /^(select|insert|update|delete|merge|create|alter|drop|truncate|grant|revoke|exec|execute|with|begin|declare|use|set|do|call|vacuum|analyze|reindex|comment|go)\b/i;
+const SQL_WORDS = new Set(('select from where insert into values update set delete merge create alter drop truncate table index view ' +
+  'function procedure trigger schema database column add constraint primary foreign key references unique default not null ' +
+  'and or in is as on join left right inner outer group by order having limit top distinct union all case when then else end ' +
+  'begin commit rollback transaction declare exec execute grant revoke to returns return language if exists cascade').split(' '));
+
+/**
+ * Separa o script SQL do resto da mensagem: o script começa na primeira linha que abre com um comando
+ * (SELECT, CREATE, ALTER...) e vai até o fim, menos links e @menções, que continuam sendo lidos.
+ */
+export function splitSqlScript(text) {
+  const lines = String(text || '').split(/\r?\n/);
+  const at = lines.findIndex((l) => SQL_START.test(l.trim()));
+  if (at < 0) return { message: String(text || ''), script: '' };
+  const tail = lines.slice(at);
+  // @menção = linha que começa com @ e não parece variável do SQL Server ("@Id INT = 5;")
+  const keep = (l) => (/^\s*@/.test(l) && !/[;=,]/.test(l)) || (URL_RE.test(l) && !/[;()]/.test(l));
+  return {
+    message: [...lines.slice(0, at), ...tail.filter(keep)].join('\n'),
+    script: tail.filter((l) => !keep(l)).join('\n').trim(),
+  };
+}
+
+/**
+ * Tipo do banco pelo jeito que o script foi escrito: comandos em minúsculas = PostgreSQL,
+ * em MAIÚSCULAS = SQL Server. Sem maioria, olha marcas típicas de cada um. '' se não der para saber.
+ */
+export function detectSqlDialect(script) {
+  const code = String(script || '')
+    .replace(/--[^\n]*/g, ' ').replace(/\/\*[\s\S]*?\*\//g, ' ')   // comentários
+    .replace(/'(?:[^']|'')*'/g, ' ').replace(/"[^"]*"/g, ' ');       // textos e nomes entre aspas
+  let lower = 0;
+  let upper = 0;
+  for (const w of code.match(/[A-Za-z_]+/g) || []) {
+    if (!SQL_WORDS.has(w.toLowerCase())) continue;
+    if (w === w.toLowerCase()) lower++;
+    else if (w === w.toUpperCase()) upper++;
+  }
+  if (lower > upper) return 'POSTGRES';
+  if (upper > lower) return 'SQL SERVER';
+  if (/\[\w+\]|\bgo\b|\bnvarchar\b|\bgetdate\s*\(|\bidentity\b|@\w+/i.test(code)) return 'SQL SERVER';
+  if (/::\w|\bserial\b|\bilike\b|\$\$|\bnow\s*\(\)|\breturning\b/i.test(code)) return 'POSTGRES';
+  return '';
+}

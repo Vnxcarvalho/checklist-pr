@@ -91,7 +91,7 @@
       <div class="pr-cols">
         <div class="pr-paste">
           <label class="field">
-            <span>Cole aqui a mensagem que você mandou no Google Chat</span>
+            <span id="lblRaw">Cole aqui a mensagem que você mandou no Google Chat</span>
             <textarea name="raw" rows="12" spellcheck="false"></textarea>
           </label>
           <small class="muted">Os campos ao lado se preenchem sozinhos. Confira e ajuste se precisar.</small>
@@ -100,9 +100,10 @@
         <div class="pr-fields">
           <div class="pr-preview" id="prPreview"></div>
           <label class="field"><span id="lblRepo">Repositório</span><input name="repo" required spellcheck="false" /></label>
+          <label class="field hidden" id="dbField"><span>Banco / servidor</span><select name="db"><option value="">Escolha…</option><option value="POSTGRES">PostgreSQL</option><option value="SQL SERVER">SQL Server</option></select></label>
           <label class="field"><span id="lblTitle">Título</span><input name="title" required /></label>
           <label class="field"><span id="lblUrl">Link do PR</span><input name="url" type="url" spellcheck="false" /></label>
-          <label class="field"><span id="lblReviewers">Revisores</span><input name="reviewers" placeholder="Nome - cargo; outro nome" /></label>
+          <label class="field rev-field"><span id="lblReviewers">Revisores</span><input name="reviewers" placeholder="Nome - cargo; outro nome" autocomplete="off" /><div class="rev-suggest hidden" id="revSuggest" role="listbox"></div></label>
           <div class="reviewer-match" id="reviewerMatch"></div>
           <div class="pr-when">
             <label class="field"><span>Data</span><input type="date" name="date" required /></label>
