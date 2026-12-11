@@ -3,7 +3,7 @@
 Site com visual de calendário (dia / semana / mês), no estilo do Google Calendar,
 onde cada **Pull Request** que você sobe vira um evento na agenda.
 
-Publicado na Vercel: https://pr-agenda-alan-carvalhos-projects-08d05c62.vercel.app
+Publicado na Vercel: https://checklistpr.xyz (domínio da Hostinger; `www` redireciona para ele)
 
 - **Login com Google:** os PRs ficam salvos no Supabase (Postgres) e aparecem em qualquer computador.
 - **Pull Request:** cole a mensagem que você mandou no Google Chat. O site monta o PR no padrão sozinho.
@@ -33,8 +33,8 @@ o banco já proíbe.
    - No Google Cloud Console (APIs e serviços → Credenciais), crie um **ID do cliente OAuth** do tipo
      *Aplicativo da Web*, com o URI de redirecionamento `https://<ref-do-projeto>.supabase.co/auth/v1/callback`.
    - No Supabase, em **Authentication → Sign In / Providers → Google**, ative e cole o Client ID e o Client Secret.
-4. **Authentication → URL Configuration:** Site URL = `https://pr-agenda-alan-carvalhos-projects-08d05c62.vercel.app`;
-   em Redirect URLs, adicione também `http://localhost:5173`.
+4. **Authentication → URL Configuration:** Site URL = `https://checklistpr.xyz`;
+   em Redirect URLs, adicione `https://checklistpr.xyz/**` e também `http://localhost:5173/**`.
 5. **Project Settings → API:** copie a URL do projeto e a chave pública (anon / publishable) para
    `public/supabase-config.js`. Nunca use a chave `service_role` / secret no site.
 
