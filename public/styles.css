@@ -276,6 +276,11 @@ svg.i { width: 24px; height: 24px; fill: currentColor; display: block; }
   box-shadow: 0 4px 8px 3px rgba(0, 0, 0, .3), 0 1px 3px rgba(0, 0, 0, .5);
   padding: 8px 8px 16px;
 }
+/* abre e fecha suave (ao escolher um status o card some devagar) */
+.popover:not(.hidden) { animation: pop-in .18s ease-out; }
+.popover { transition: opacity .22s ease, transform .22s ease; }
+.popover.closing { opacity: 0; transform: translateY(8px) scale(.98); pointer-events: none; }
+@keyframes pop-in { from { opacity: 0; transform: translateY(6px) scale(.98); } }
 .pop-tools { display: flex; justify-content: flex-end; gap: 2px; }
 .pop-main { display: flex; gap: 18px; padding: 4px 20px 10px 22px; }
 .pop-sq { width: 14px; height: 14px; border-radius: 4px; flex: none; margin-top: 6px; }
@@ -381,11 +386,48 @@ body.is-dragging, body.is-dragging * { cursor: grabbing !important; user-select:
 }
 .pop-link { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; display: block; }
 .pop-row { min-width: 0; }
-.status-row { display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 20px 0 54px; }
+/* status no card: status atual + ações no estilo "Reprovar  [Aprovar | ⌄]"; ao escolher, o card fecha */
+.status-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 20px 0 54px; }
+.status-now { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); }
+.sd-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--c); }
+.status-actions { display: flex; align-items: center; gap: 8px; }
+.split { position: relative; display: flex; }
+.sa-btn {
+  height: 40px; padding: 0 22px; border: 0; border-radius: 10px; cursor: pointer;
+  font: inherit; font-size: 14px; font-weight: 500; display: inline-flex; align-items: center;
+}
+.sa-btn.ghost { background: var(--surface-hi); color: var(--text); }
+.sa-btn.ghost:hover { background: var(--line); }
+.sa-btn.primary { background: var(--accent); color: var(--on-accent); }
+.sa-btn.primary:hover { filter: brightness(1.08); }
+.split > .sa-btn.primary:first-child { border-radius: 10px 0 0 10px; }
+.sa-btn:disabled { opacity: .45; cursor: not-allowed; filter: none; }
+.sm-item:disabled { opacity: .4; cursor: not-allowed; }
+.sm-item:disabled:hover { background: none; }
+.sa-caret { padding: 0 12px 0 10px; border-radius: 0 10px 10px 0; border-left: 1px solid rgba(0, 0, 0, .25); filter: brightness(.92); }
+.sa-caret svg.i { width: 20px; height: 20px; transition: transform .15s; }
+.sa-caret[aria-expanded="true"] svg.i { transform: rotate(180deg); }
+.status-menu {
+  position: absolute; right: 0; top: calc(100% + 6px); z-index: 5; min-width: 200px; padding: 6px 0;
+  background: var(--surface-hi); border-radius: 10px; box-shadow: 0 6px 20px rgba(0, 0, 0, .45);
+}
+.sm-item {
+  display: block; width: 100%; padding: 10px 18px; border: 0; background: none; text-align: left;
+  color: var(--text); font: inherit; font-size: 14px; cursor: pointer;
+}
+.sm-item:hover { background: var(--hover); }
+/* botões do rodapé do card (Copiar mensagem, Abrir PR) com o mesmo canto do Aprovar */
+.pop-foot .btn { border-radius: 10px; }
+.status-menu:not(.hidden) { animation: menu-in .18s ease-out; transform-origin: top right; }
+@keyframes menu-in { from { opacity: 0; transform: translateY(-4px) scale(.97); } }
+.sa-btn, .sm-item { transition: background .15s, filter .15s, transform .15s; }
+.sa-btn:active:not(:disabled) { transform: scale(.97); }
+.sa-btn.picked { filter: brightness(1.15); }
+.sm-item.picked { background: var(--hover); }
 .status-chip {
-  height: 28px; padding: 0 10px; border-radius: 8px; cursor: pointer;
-  border: 1px solid var(--line); background: none; color: var(--text); font-size: 12px;
-  display: inline-flex; align-items: center; gap: 6px;
+  height: 32px; padding: 0 12px; border-radius: 8px; cursor: pointer; width: 100%; text-align: left;
+  border: 1px solid transparent; background: none; color: var(--text); font-size: 13px;
+  display: flex; align-items: center; gap: 10px;
 }
 .status-chip::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--c); }
 .status-chip:hover { background: var(--hover); }

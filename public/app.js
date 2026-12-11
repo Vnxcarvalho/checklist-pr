@@ -44,6 +44,7 @@ const ICONS = {
   menu: 'M3 18h18v-2H3v2zm0-5h18v-2H3v2zm0-7v2h18V6H3z',
   chevL: 'M15.41 7.41 14 6l-6 6 6 6 1.41-1.41L10.83 12z',
   chevR: 'M10 6 8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z',
+  chevD: 'M7.41 8.59 12 13.17l4.59-4.58L18 10l-6 6-6-6z',
   search: 'M15.5 14h-.79l-.28-.27A6.47 6.47 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z',
   close: 'M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z',
   clock: 'M11.99 2A10 10 0 1 0 12 22a10 10 0 0 0-.01-20zM12 20a8 8 0 1 1 0-16 8 8 0 0 1 0 16zm.5-13H11v6l5.25 3.15.75-1.23-4.5-2.67z',
@@ -545,13 +546,7 @@ function openPopover(id, anchor) {
     ${rejected ? `<div class="pop-row rejected-by">${icon('person')}<span>Reprovado por <b>${esc(rejected.name)}</b>${p.statusAt ? ` · ${fmtWhen(new Date(p.statusAt))}` : ''}</span></div>` : ''}
     ${approved ? `<div class="pop-row approved-by">${icon('person')}<span>Aprovado por <b>${esc(p.approvedByName)}</b>${p.approvedAt ? ` · ${fmtWhen(new Date(p.approvedAt))}` : ''}</span></div>` : ''}
     ${p.url ? `<div class="pop-row">${icon('link')}<a href="${esc(p.url)}" target="_blank" rel="noopener noreferrer" data-act="open" class="pop-link">${esc(p.url)}</a></div>` : ''}
-    <div class="status-row">
-      ${Object.entries(CATS).map(([k, c]) => {
-        const why = statusBlock(p, k);
-        return `<button class="status-chip ${p.status === k ? 'on' : ''}" data-act="status" data-status="${k}" style="--c:${c.color}"
-          ${why && p.status !== k ? `disabled title="${esc(why)}"` : ''}>${c.label}</button>`;
-      }).join('')}
-    </div>
+    ${statusActionsHtml(p)}
     <div class="pop-foot">
       <button class="btn text" data-act="copy">Copiar mensagem</button>
       ${p.url ? `<a class="btn primary" href="${esc(p.url)}" target="_blank" rel="noopener noreferrer" data-act="open">${K.open}</a>` : ''}
@@ -571,6 +566,25 @@ function positionPopover(anchor) {
   const top = Math.min(r.top, innerHeight - ph - 8);
   pop.style.left = `${left}px`;
   pop.style.top = `${Math.max(8, top)}px`;
+}
+
+/**
+ * Escolha de status no card: marca o botão, deixa o card sumir devagar e só então grava o status,
+ * para a agenda não mudar por baixo do card enquanto ele fecha.
+ */
+function pickStatus(p, btn) {
+  const pop = $('#popover');
+  if (btn.disabled || pop.classList.contains('closing')) return;
+  btn.classList.add('picked');
+  const id = state.popId;
+  setTimeout(() => {
+    pop.classList.add('closing');
+    setTimeout(() => {
+      pop.classList.remove('closing');
+      if (state.popId === id) closePopover();
+      setStatus(p, btn.dataset.status);
+    }, 220);
+  }, 120);
 }
 
 function closePopover() {
@@ -854,6 +868,30 @@ function readPrForm() {
   };
 }
 
+// verbo de cada status, para os botões de ação do card
+const STATUS_ACTION = { review: 'Voltar para revisão', changes: 'Solicitar ajustes', approved: 'Aprovar', rejected: 'Reprovar', merged: 'Concluir' };
+
+/**
+ * Ações de status no card: botão dividido "[Aprovar | ⌄]". Aprovar fica sempre na frente (apagado para
+ * quem não pode aprovar, como o autor); Reprovar e os outros status ficam na setinha.
+ */
+function statusActionsHtml(p) {
+  const cur = CATS[p.status] || CATS.review;
+  const why = (k) => (k === p.status ? `Já está em "${CATS[k].label}".` : statusBlock(p, k));
+  const off = (k) => (why(k) ? `disabled title="${esc(why(k))}"` : '');
+  const rest = ['rejected', 'changes', 'review', 'merged'].filter((k) => k !== p.status);
+  return `<div class="status-row">
+      <span class="status-now" style="--c:${cur.color}"><span class="sd-dot"></span>${cur.label}</span>
+      <div class="split">
+        <button class="sa-btn primary" data-act="status" data-status="approved" ${off('approved')}>${STATUS_ACTION.approved}</button>
+        <button class="sa-btn primary sa-caret" data-act="status-toggle" aria-haspopup="menu" aria-expanded="false" title="Mais opções">${icon('chevD')}</button>
+        <div class="status-menu hidden" role="menu">
+          ${rest.map((k) => `<button class="sm-item" role="menuitem" data-act="status" data-status="${k}" ${off(k)}>${STATUS_ACTION[k]}</button>`).join('')}
+        </div>
+      </div>
+    </div>`;
+}
+
 /** Prévia do evento no padrão, como vai aparecer na agenda. */
 function renderPreview() {
   const d = readPrForm();
@@ -1086,7 +1124,10 @@ function bind() {
     else if (act === 'edit') openPrDialog(p);
     else if (act === 'delete') deletePR(p);
     else if (act === 'copy') copyMessage(p);
-    else if (act === 'status') setStatus(p, a.dataset.status);
+    else if (act === 'status-toggle') {
+      const open = a.nextElementSibling.classList.toggle('hidden') === false;
+      a.setAttribute('aria-expanded', String(open));
+    } else if (act === 'status') pickStatus(p, a);
   };
 
   document.addEventListener('click', (e) => {
