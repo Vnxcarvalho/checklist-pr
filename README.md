@@ -51,16 +51,17 @@ consulta leve no banco. A função é privada: só o agendador da Vercel consegu
 
 ### Como o login funciona
 
-A tela de login carrega o script do Google (Google Identity Services) e mostra:
+- **One Tap:** a tela de login carrega o script do Google (Google Identity Services). Quem já está logado no
+  Google vê a caixinha "Fazer login em checklistpr.xyz com google.com" e entra com um clique. Navegadores que
+  bloqueiam esse script (como o Brave) só não mostram a caixinha.
+- **Botão "Entrar com Google":** vai direto para a escolha de conta do Google (`response_type=id_token`) e
+  volta para o site. Não depende de script e não passa pela página do Supabase, então o Google mostra
+  "PR Agenda" e não o endereço do Supabase. Os endereços de retorno (`https://checklistpr.xyz/` e
+  `http://localhost:5173/`) precisam estar em **URIs de redirecionamento autorizados** no Google Cloud.
 
-- **One Tap:** quem já está logado no Google no navegador vê a caixinha "Fazer login em checklistpr.xyz
-  com google.com" e entra com um clique. Se a pessoa fechar no ✕, o Google esconde a caixinha por um tempo.
-- **Botão do Google:** abre a escolha de conta do Google mostrando o endereço do site, e não o do Supabase.
-
-O token que o Google devolve vai para o Supabase com `signInWithIdToken`, protegido por um *nonce* novo a
-cada abertura da tela. As contas e permissões são as mesmas do login antigo. Se o script do Google não
-carregar, a tela volta ao botão antigo, que entra pela página do Supabase (`signInWithOAuth`). Ao sair, o
-site não entra sozinho de novo logo em seguida.
+Nos dois casos o token do Google vai para o Supabase com `signInWithIdToken`, protegido por um *nonce* (e,
+no botão, por um `state` guardado na aba). As contas e permissões são as mesmas. Ao sair, o site não entra
+sozinho de novo logo em seguida.
 
 ## Rodar localmente
 
