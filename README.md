@@ -5,7 +5,8 @@ onde cada **Pull Request** que você sobe vira um evento na agenda.
 
 Publicado na Vercel: https://checklistpr.xyz (domínio da Hostinger; `www` redireciona para ele)
 
-- **Login com Google:** os PRs ficam salvos no Supabase (Postgres) e aparecem em qualquer computador.
+- **Login com Google:** One Tap (caixinha no canto) ou botão do Google, direto pelo site. Os PRs ficam
+  salvos no Supabase (Postgres) e aparecem em qualquer computador.
 - **Pull Request:** cole a mensagem que você mandou no Google Chat. O site monta o PR no padrão sozinho.
 - **Revisores:** cada `@Nome` da mensagem é ligado à conta de quem já entrou no site. Só esses revisores
   veem o PR junto com o autor, e **só eles podem aprová-lo ou reprová-lo**. O autor nunca aprova nem
@@ -32,7 +33,11 @@ o banco já proíbe.
 3. **Login com Google:**
    - No Google Cloud Console (APIs e serviços → Credenciais), crie um **ID do cliente OAuth** do tipo
      *Aplicativo da Web*, com o URI de redirecionamento `https://<ref-do-projeto>.supabase.co/auth/v1/callback`.
+   - No mesmo ID do cliente, em **Origens JavaScript autorizadas**, adicione `https://checklistpr.xyz`,
+     `http://localhost:5173` e `http://localhost` (o One Tap e o botão do Google só funcionam nessas origens).
    - No Supabase, em **Authentication → Sign In / Providers → Google**, ative e cole o Client ID e o Client Secret.
+     Deixe **Skip nonce checks** desligado.
+   - Coloque o mesmo Client ID em `googleClientId`, no `public/supabase-config.js` (é público).
 4. **Authentication → URL Configuration:** Site URL = `https://checklistpr.xyz`;
    em Redirect URLs, adicione `https://checklistpr.xyz/**` e também `http://localhost:5173/**`.
 5. **Project Settings → API:** copie a URL do projeto e a chave pública (anon / publishable) para
@@ -43,6 +48,19 @@ o banco já proíbe.
 O plano gratuito do Supabase pausa o projeto depois de 7 dias sem uso. Para isso não acontecer, a Vercel
 roda `api/keepalive.js` uma vez por dia (agendamento `supabase-keepalive` no `vercel.json`), que faz uma
 consulta leve no banco. A função é privada: só o agendador da Vercel consegue chamá-la.
+
+### Como o login funciona
+
+A tela de login carrega o script do Google (Google Identity Services) e mostra:
+
+- **One Tap:** quem já está logado no Google no navegador vê a caixinha "Fazer login em checklistpr.xyz
+  com google.com" e entra com um clique. Se a pessoa fechar no ✕, o Google esconde a caixinha por um tempo.
+- **Botão do Google:** abre a escolha de conta do Google mostrando o endereço do site, e não o do Supabase.
+
+O token que o Google devolve vai para o Supabase com `signInWithIdToken`, protegido por um *nonce* novo a
+cada abertura da tela. As contas e permissões são as mesmas do login antigo. Se o script do Google não
+carregar, a tela volta ao botão antigo, que entra pela página do Supabase (`signInWithOAuth`). Ao sair, o
+site não entra sozinho de novo logo em seguida.
 
 ## Rodar localmente
 
@@ -66,8 +84,23 @@ O botão **Criar** abre um menu com três tipos. Todos seguem a mesma regra de a
 | Tipo | Campos | Link |
 |---|---|---|
 | **Pull Request** | repositório, título, link do PR, revisores | obrigatório |
-| **Release PRD** | sistema, o que vai para produção, aprovadores | opcional |
-| **Requisição DBA** | banco/servidor, o que precisa ser feito, DBA responsável | opcional |
+| **Release PRD** | sistema, link, aprovadores (sem título: o item usa o nome do sistema) | opcional |
+| **Requisição DBA** | script SQL, banco (PostgreSQL / SQL Server), o que precisa ser feito (opcional), link, revisores | opcional |
+
+**Links opcionais (Release PRD e Requisição DBA):** o campo pode ficar vazio ou ter qualquer texto.
+
+- Endereço sem `https://` (ex.: `jira.empresa.com/123`): o site completa com `https://` e salva como link.
+- Texto solto (ex.: número do chamado): fica salvo como texto e aparece no card sem virar link e sem o
+  botão "Abrir link".
+- Só endereços `http`/`https` viram link clicável, e só eles contam no aviso de link repetido.
+
+O Pull Request continua exigindo um link `http(s)://` válido.
+
+**Requisição DBA:** cole o script na caixa da esquerda. O banco é escolhido sozinho pelo jeito que o script
+foi escrito (comandos em minúsculas = PostgreSQL, em MAIÚSCULAS = SQL Server; no empate, marcas como
+`[dbo]`, `GO`, `::` e `ilike` decidem) e dá para trocar na lista. O banco vira a etiqueta `[POSTGRES]` ou
+`[SQL SERVER]`. Se "O que precisa ser feito" ficar vazio, o item aparece como "Script PostgreSQL" ou
+"Script SQL Server".
 
 A lateral tem um filtro **Tipo** para mostrar ou esconder cada um. Atalho: **C** abre "Pull Request".
 
@@ -103,8 +136,10 @@ https://dev.azure.com/AzureDevOps-BNE/Data%20Lake/_git/HiveControl/pullrequest/4
 
 Cada status é uma agenda na lateral, que dá para mostrar ou esconder:
 **Aguardando revisão** · **Ajustes solicitados** · **Aprovados** · **Reprovados** · **Concluídos**.
-Troque o status clicando no evento e escolhendo nos botões. No mesmo lugar dá para **copiar a
-mensagem no padrão** (para mandar de novo no Chat), editar, excluir e abrir o PR.
+Troque o status clicando no evento: o botão **[Aprovar | ⌄]** aprova, e a setinha abre Reprovar,
+Solicitar ajustes, Voltar para revisão e Concluir. O que você não pode usar fica apagado. Ao escolher, o card
+fecha sozinho. No mesmo card dá para **copiar a mensagem no padrão** (para mandar de novo no Chat), editar,
+excluir e abrir o PR.
 
 ## Atalhos
 
@@ -115,15 +150,15 @@ mensagem no padrão** (para mandar de novo no Chat), editar, excluir e abrir o P
 ```
 public/                 site (HTML/CSS/JS puro, sem build)
   index.html            página
-  app.js                login local, agenda, diálogo "Subir PR", status
-  parse.js              leitura da mensagem do Chat e montagem do padrão
+  styles.css            estilos
+  app.js                tela de login (One Tap), agenda, diálogo de criação, status
+  parse.js              leitura da mensagem do Chat, do script SQL e montagem do padrão
   db.js                 login com Google e leitura/gravação no Supabase
-  supabase-config.js    URL e chave pública do projeto Supabase
+  supabase-config.js    URL e chave pública do Supabase e Client ID do Google
 api/
   keepalive.js          ping diário para o Supabase não pausar
 supabase/
   schema.sql            tabelas e permissões (quem vê, edita e aprova)
-  styles.css            estilos
 server.js               servidor estático para rodar localmente
 vercel.json             deploy na Vercel e agendamento do ping diário
 ```

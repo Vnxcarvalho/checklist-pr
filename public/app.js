@@ -143,8 +143,8 @@ function showLogin(msg) {
   startGoogleSignIn();
 }
 
-// Login direto do Google (One Tap no canto + botão do Google): a janela do Google mostra o endereço do site.
-// Se o script do Google não carregar, fica o botão antigo, que entra pela página do Supabase.
+// One Tap: caixinha do Google no canto da tela de login. Se o navegador bloquear o script (ex.: Brave),
+// só ela não aparece; o botão "Entrar com Google" vai direto ao Google por redirecionamento.
 let gisScript = null;
 function loadGoogleScript() {
   gisScript ||= new Promise((resolve, reject) => {
@@ -181,23 +181,16 @@ async function startGoogleSignIn() {
         }
       },
     });
-    const box = $('#googleBtn');
-    box.innerHTML = '';
-    google.accounts.id.renderButton(box, {
-      type: 'standard', theme: 'outline', size: 'large', shape: 'pill', text: 'signin_with', locale: 'pt-BR', width: 336,
-    });
-    box.classList.remove('hidden');
-    $('#loginBtn').classList.add('hidden');
     google.accounts.id.prompt(); // caixinha "Fazer login em … com google.com"
   } catch (err) {
-    console.warn(err); // segue com o botão antigo
+    console.warn(err); // sem One Tap (ex.: Brave bloqueia o script): o botão continua funcionando
   }
 }
 
 async function login() {
   $('#loginBtn').disabled = true;
   try {
-    await db.login(); // vai para a página do Google e volta para o site já logado
+    await db.loginWithGoogleRedirect(); // vai para a escolha de conta do Google e volta já logado
   } catch (err) {
     console.error(err);
     showLogin('Não foi possível entrar. Tente de novo.');
@@ -1273,5 +1266,8 @@ function start() {
   bind();
   renderAll();
   db.onUser(onUser);
+  db.finishGoogleRedirect()
+    .then((msg) => { if (msg) showLogin(msg); })
+    .catch((err) => { console.error(err); showLogin('Não foi possível entrar. Tente de novo.'); });
 }
 start();

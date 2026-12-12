@@ -7,6 +7,15 @@ export { googleClientId };
 
 export const configured = Boolean(supabaseUrl && supabaseAnonKey);
 
+// Volta do login direto do Google (#id_token=…&state=…). Lido e apagado do endereço antes de o cliente do
+// Supabase olhar a URL, para ele não tentar interpretar o retorno.
+const googleReturn = (() => {
+  const h = new URLSearchParams(location.hash.slice(1));
+  if (!h.has('state') || !(h.has('id_token') || h.has('error'))) return null;
+  history.replaceState(null, '', location.pathname + location.search);
+  return { token: h.get('id_token'), state: h.get('state'), error: h.get('error') };
+})();
+
 const sb = configured ? createClient(supabaseUrl, supabaseAnonKey) : null;
 
 /** "Sérgio  Roberto" -> "sergio roberto": para comparar nomes do Chat com os da conta Google. */
@@ -44,12 +53,37 @@ export function loginErrorFromUrl() {
   return msg;
 }
 
-export async function login() {
-  const { error } = await sb.auth.signInWithOAuth({
-    provider: 'google',
-    options: { redirectTo: location.origin + location.pathname, queryParams: { prompt: 'select_account' } },
+/**
+ * Login pelo botão: vai direto para a escolha de conta do Google (sem passar pela página do Supabase, então
+ * o Google mostra o endereço do site) e volta com o token no endereço. Funciona também em navegadores que
+ * bloqueiam o script do One Tap, como o Brave.
+ */
+export async function loginWithGoogleRedirect() {
+  const { raw, hashed } = await makeNonce();
+  const state = [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, '0')).join('');
+  sessionStorage.setItem('google-login', JSON.stringify({ nonce: raw, state }));
+  const params = new URLSearchParams({
+    client_id: googleClientId,
+    redirect_uri: `${location.origin}/`,
+    response_type: 'id_token',
+    scope: 'openid email profile',
+    nonce: hashed,
+    state,
+    prompt: 'select_account',
   });
-  if (error) throw error;
+  location.assign(`https://accounts.google.com/o/oauth2/v2/auth?${params}`);
+}
+
+/** Termina o login ao voltar do Google. Devolve uma mensagem de erro para a tela de login, ou null. */
+export async function finishGoogleRedirect() {
+  if (!googleReturn) return null;
+  const saved = JSON.parse(sessionStorage.getItem('google-login') || 'null');
+  sessionStorage.removeItem('google-login');
+  if (googleReturn.error) return googleReturn.error === 'access_denied' ? 'Login cancelado.' : 'Não foi possível entrar. Tente de novo.';
+  // o state confere que o retorno é do login que este navegador começou
+  if (!saved || saved.state !== googleReturn.state || !googleReturn.token) return 'Não foi possível entrar. Tente de novo.';
+  await loginWithGoogleToken(googleReturn.token, saved.nonce);
+  return null;
 }
 
 /**
