@@ -369,6 +369,7 @@ button.avatar:hover { box-shadow: 0 0 0 4px var(--hover); }
 .login-card h2 { margin: 0 0 6px; font-size: 24px; font-weight: 400; }
 .login-card > p { margin: 0 0 22px; font-size: 13px; }
 .login-error { color: var(--red); font-size: 13px; margin: -4px 0 12px; }
+.google-btn { display: flex; justify-content: center; min-height: 44px; margin-top: 6px; color-scheme: light; }
 .btn.block { width: 100%; justify-content: center; height: 42px; margin-top: 6px; }
 
 /* ---------- Eventos ---------- */

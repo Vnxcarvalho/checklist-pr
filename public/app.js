@@ -138,6 +138,58 @@ function showLogin(msg) {
   $('#loginError').textContent = msg || '';
   $('#loginError').classList.toggle('hidden', !msg);
   $('#loginBtn').disabled = !db.configured;
+  startGoogleSignIn();
+}
+
+// Login direto do Google (One Tap no canto + botão do Google): a janela do Google mostra o endereço do site.
+// Se o script do Google não carregar, fica o botão antigo, que entra pela página do Supabase.
+let gisScript = null;
+function loadGoogleScript() {
+  gisScript ||= new Promise((resolve, reject) => {
+    const s = document.createElement('script');
+    s.src = 'https://accounts.google.com/gsi/client';
+    s.async = true;
+    s.onload = () => resolve(window.google);
+    s.onerror = () => { gisScript = null; reject(new Error('Não carregou o login do Google')); };
+    document.head.appendChild(s);
+  });
+  return gisScript;
+}
+
+async function startGoogleSignIn() {
+  if (!db.configured || !db.googleClientId) return;
+  try {
+    const google = await loadGoogleScript();
+    if ($('#loginScreen').classList.contains('hidden')) return; // entrou enquanto carregava
+    const nonce = await db.makeNonce(); // novo a cada abertura da tela de login
+    google.accounts.id.initialize({
+      client_id: db.googleClientId,
+      nonce: nonce.hashed,
+      context: 'signin',
+      ux_mode: 'popup',
+      use_fedcm_for_prompt: true,
+      itp_support: true,
+      cancel_on_tap_outside: false,
+      callback: async ({ credential }) => {
+        try {
+          await db.loginWithGoogleToken(credential, nonce.raw); // onUser cuida do resto
+        } catch (err) {
+          console.error(err);
+          showLogin('Não foi possível entrar. Tente de novo.');
+        }
+      },
+    });
+    const box = $('#googleBtn');
+    box.innerHTML = '';
+    google.accounts.id.renderButton(box, {
+      type: 'standard', theme: 'outline', size: 'large', shape: 'pill', text: 'signin_with', locale: 'pt-BR', width: 336,
+    });
+    box.classList.remove('hidden');
+    $('#loginBtn').classList.add('hidden');
+    google.accounts.id.prompt(); // caixinha "Fazer login em … com google.com"
+  } catch (err) {
+    console.warn(err); // segue com o botão antigo
+  }
 }
 
 async function login() {
@@ -175,6 +227,7 @@ async function onUser(user) {
 }
 
 function logout() {
+  window.google?.accounts?.id?.disableAutoSelect(); // não entra sozinho de novo logo depois de sair
   db.logout().catch(failed);
 }
 

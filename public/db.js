@@ -1,7 +1,9 @@
 // Login com Google e dados no Supabase (Postgres). As permissões de verdade ficam no banco
 // (supabase/schema.sql: RLS + gatilho): aqui só chamamos o Supabase; o que o banco recusar volta como erro.
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.0/+esm';
-import { supabaseUrl, supabaseAnonKey } from './supabase-config.js';
+import { supabaseUrl, supabaseAnonKey, googleClientId } from './supabase-config.js';
+
+export { googleClientId };
 
 export const configured = Boolean(supabaseUrl && supabaseAnonKey);
 
@@ -47,6 +49,23 @@ export async function login() {
     provider: 'google',
     options: { redirectTo: location.origin + location.pathname, queryParams: { prompt: 'select_account' } },
   });
+  if (error) throw error;
+}
+
+/**
+ * Nonce do login direto do Google: o Google recebe o hash e devolve dentro do token; o Supabase recebe o
+ * valor original e confere. Impede que um token roubado de outro site seja reaproveitado aqui.
+ */
+export async function makeNonce() {
+  const raw = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32))));
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(raw));
+  const hashed = [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
+  return { raw, hashed };
+}
+
+/** Entra com o token que o Google devolveu (One Tap ou botão do Google), sem passar pela página do Supabase. */
+export async function loginWithGoogleToken(token, nonce) {
+  const { error } = await sb.auth.signInWithIdToken({ provider: 'google', token, nonce });
   if (error) throw error;
 }
 
