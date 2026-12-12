@@ -25,7 +25,7 @@ const KINDS = {
     placeholder: 'Sistema\n\nhttps://dev.azure.com/.../_release (opcional)\n\n@Nome de quem aprova',
   },
   dba: {
-    label: 'Requisições para o DBA', short: 'DBA', create: 'Requisição DBA', edit: 'Editar requisição para o DBA', color: '#78d9ec',
+    label: 'Requisição DBA', short: 'DBA', create: 'Requisição DBA', edit: 'Editar requisição DBA', color: '#78d9ec',
     sent: 'Requisição para o DBA enviada', updated: 'Requisição atualizada.', removed: 'Requisição removida da agenda.',
     repo: 'Banco / servidor', title: 'O que precisa ser feito', url: 'Link do chamado ou script (opcional)', reviewers: 'Revisores', titleOptional: true, open: 'Abrir link', sql: true,
     placeholder: 'Cole aqui o script SQL completo que deve ser executado. O tipo de banco (PostgreSQL ou SQL Server) é identificado automaticamente.', rawLabel: 'Script SQL a ser executado pelo DBA',
