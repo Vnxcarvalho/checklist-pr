@@ -75,6 +75,8 @@ const toDateInput = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.
 const toTimeInput = (d) => `${pad(d.getHours())}:${pad(d.getMinutes())}`;
 const firstName = (s) => String(s || '').split(' ')[0];
 const DIALECT_NAME = { POSTGRES: 'PostgreSQL', 'SQL SERVER': 'SQL Server' };
+// só endereços http(s) viram link clicável (texto livre ou "javascript:" nunca vão para um href)
+const isHttp = (u) => /^https?:\/\//i.test(String(u || ''));
 const tagsText = (p) => (p.tags?.length ? p.tags.map((t) => `[${t}]`).join('') + ' ' : '');
 const prRef = (p) => (p.number && (p.kind || 'pr') === 'pr' ? `!${p.number} ` : '');
 const kindBadge = (p) => ((p.kind || 'pr') === 'pr' ? '' : `<span class="kind-badge" style="--k:${kindOf(p).color}">${kindOf(p).short}</span>`);
@@ -598,11 +600,13 @@ function openPopover(id, anchor) {
     ${p.reviewers.length ? `<div class="pop-row">${icon('person')}<span>${K.reviewers}: ${reviewersHtml}</span></div>` : ''}
     ${rejected ? `<div class="pop-row rejected-by">${icon('person')}<span>Reprovado por <b>${esc(rejected.name)}</b>${p.statusAt ? ` · ${fmtWhen(new Date(p.statusAt))}` : ''}</span></div>` : ''}
     ${approved ? `<div class="pop-row approved-by">${icon('person')}<span>Aprovado por <b>${esc(p.approvedByName)}</b>${p.approvedAt ? ` · ${fmtWhen(new Date(p.approvedAt))}` : ''}</span></div>` : ''}
-    ${p.url ? `<div class="pop-row">${icon('link')}<a href="${esc(p.url)}" target="_blank" rel="noopener noreferrer" data-act="open" class="pop-link">${esc(p.url)}</a></div>` : ''}
+    ${p.url ? `<div class="pop-row">${icon('link')}${isHttp(p.url)
+      ? `<a href="${esc(p.url)}" target="_blank" rel="noopener noreferrer" data-act="open" class="pop-link">${esc(p.url)}</a>`
+      : `<span>${esc(p.url)}</span>`}</div>` : ''}
     ${statusActionsHtml(p)}
     <div class="pop-foot">
       <button class="btn text" data-act="copy">Copiar mensagem</button>
-      ${p.url ? `<a class="btn primary" href="${esc(p.url)}" target="_blank" rel="noopener noreferrer" data-act="open">${K.open}</a>` : ''}
+      ${isHttp(p.url) ? `<a class="btn primary" href="${esc(p.url)}" target="_blank" rel="noopener noreferrer" data-act="open">${K.open}</a>` : ''}
     </div>`;
   pop.classList.remove('hidden');
   positionPopover(anchor);
@@ -901,7 +905,10 @@ function readPrForm() {
   const isSql = !!KINDS[state.editKind]?.sql;
   // o banco escolhido vira etiqueta [POSTGRES] / [SQL SERVER] no item
   const tags = isSql ? [...fromTitle.tags.filter((t) => !DIALECT_NAME[t]), ...(f.db.value ? [f.db.value] : [])] : fromTitle.tags;
-  const url = f.url.value.trim();
+  // link sem http(s):// mas com cara de endereço (ex.: jira.empresa.com/123) ganha o https:// na frente;
+  // texto solto (ex.: número do chamado) fica como está e aparece no card sem virar link
+  const urlText = f.url.value.trim();
+  const url = !urlText || isHttp(urlText) || !/^[\w-]+(\.[\w-]+)+([/?#]\S*)?$/.test(urlText) ? urlText : `https://${urlText}`;
   const isPR = state.editKind === 'pr';
   const { number, project } = isPR ? parseUrl(url) : { number: null, project: '' };
   return {
@@ -963,12 +970,12 @@ function renderPreview() {
 function validate(d) {
   const K = kindOf(d);
   if (!d.url && K.urlRequired) return 'Não encontrei o link do PR na mensagem.';
-  if (d.url && !/^https?:\/\//.test(d.url)) return 'O link precisa começar com http(s)://.';
+  if (d.url && K.urlRequired && !isHttp(d.url)) return 'O link precisa começar com http(s)://.';
   if (!d.title && !K.titleOptional) return `Preencha "${K.title}".`;
   if (K.sql && !d.tags.some((t) => DIALECT_NAME[t])) return `Escolha "${K.repo}": PostgreSQL ou SQL Server.`;
   if (!d.repo) return `Preencha "${K.repo}".`;
   if (!d.time) return 'Data ou hora inválida.';
-  const dup = d.url && state.prs.find((p) => p.url === d.url && (p.kind || 'pr') === d.kind && p.id !== state.editing);
+  const dup = isHttp(d.url) && state.prs.find((p) => p.url === d.url && (p.kind || 'pr') === d.kind && p.id !== state.editing);
   if (dup) return `Esse link já está na agenda (${fmtWhen(new Date(dup.time))}).`;
   return null;
 }
