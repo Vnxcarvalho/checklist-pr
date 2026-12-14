@@ -945,6 +945,32 @@ function statusActionsHtml(p) {
     </div>`;
 }
 
+/**
+ * Posiciona o menu do status sempre dentro da tela, onde quer que o card esteja: abre embaixo do botão
+ * se couber, senão em cima; se não couber inteiro em nenhum lado, usa o lado com mais espaço e rola.
+ */
+function placeStatusMenu(menu, anchor) {
+  const GAP = 6, M = 8;
+  const vw = document.documentElement.clientWidth, vh = document.documentElement.clientHeight;
+  Object.assign(menu.style, { position: 'fixed', top: '', bottom: 'auto', left: '', right: 'auto', maxHeight: '' });
+  const a = anchor.getBoundingClientRect();
+  const w = menu.offsetWidth, h = menu.scrollHeight;
+  const below = vh - a.bottom - GAP - M, above = a.top - GAP - M;
+  let top;
+  if (h <= below || below >= above) {
+    top = a.bottom + GAP;
+    if (h > below) menu.style.maxHeight = `${below}px`;
+    menu.classList.remove('up');
+  } else {
+    const mh = Math.min(h, above);
+    if (h > above) menu.style.maxHeight = `${above}px`;
+    top = a.top - GAP - mh;
+    menu.classList.add('up');
+  }
+  const left = Math.min(Math.max(a.right - w, M), vw - w - M);
+  Object.assign(menu.style, { top: `${top}px`, left: `${left}px` });
+}
+
 /** Prévia do evento no padrão, como vai aparecer na agenda. */
 function renderPreview() {
   const d = readPrForm();
@@ -1178,8 +1204,10 @@ function bind() {
     else if (act === 'delete') deletePR(p);
     else if (act === 'copy') copyMessage(p);
     else if (act === 'status-toggle') {
-      const open = a.nextElementSibling.classList.toggle('hidden') === false;
+      const menu = a.nextElementSibling;
+      const open = menu.classList.toggle('hidden') === false;
       a.setAttribute('aria-expanded', String(open));
+      if (open) placeStatusMenu(menu, a.parentElement);
     } else if (act === 'status') pickStatus(p, a);
   };
 

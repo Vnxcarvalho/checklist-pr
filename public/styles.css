@@ -419,6 +419,10 @@ body.is-dragging, body.is-dragging * { cursor: grabbing !important; user-select:
 /* botões do rodapé do card (Copiar mensagem, Abrir PR) com o mesmo canto do Aprovar */
 .pop-foot .btn { border-radius: 10px; }
 .status-menu:not(.hidden) { animation: menu-in .18s ease-out; transform-origin: top right; }
+.status-menu { overflow-y: auto; }
+.status-menu.up { transform-origin: bottom right; }
+.status-menu.up:not(.hidden) { animation-name: menu-in-up; }
+@keyframes menu-in-up { from { opacity: 0; transform: translateY(4px) scale(.97); } }
 @keyframes menu-in { from { opacity: 0; transform: translateY(-4px) scale(.97); } }
 .sa-btn, .sm-item { transition: background .15s, filter .15s, transform .15s; }
 .sa-btn:active:not(:disabled) { transform: scale(.97); }
