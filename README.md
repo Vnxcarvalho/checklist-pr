@@ -163,3 +163,7 @@ supabase/
 server.js               servidor estático para rodar localmente
 vercel.json             deploy na Vercel e agendamento do ping diário
 ```
+
+## Autor
+
+Authored by Alan Carvalho · [@vnxcarvalho](https://github.com/vnxcarvalho)
