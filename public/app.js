@@ -99,6 +99,10 @@ const store = {
 };
 
 // ---------------------------------------------------------------- estado
+let pendingStatus = null; // { id, status, timers }: escolha de status feita, card ainda sumindo
+/** "Assinatura" do que o card mostra, para só redesenhá-lo quando algo mudou. */
+const popSig = (p) => JSON.stringify([p, state.users.length]);
+
 const state = {
   profile: null, // { uid, name, email, photo } — vem do login com Google
   users: [], // todas as pessoas que já entraram no site (para achar os revisores)
@@ -369,9 +373,14 @@ function renderAll() {
   renderView();
   const pending = state.prs.filter((p) => p.status === 'review').length;
   document.title = pending ? `(${pending}) PR Agenda` : 'PR Agenda';
-  if (state.popId) {
+  // card aberto: com uma escolha de status em andamento, não mexe (ele já está sumindo). Senão só
+  // redesenha se o PR mudou, e sem mudar o card de lugar, para ele não pular embaixo do mouse.
+  if (state.popId && !pendingStatus) {
     const el = document.querySelector(`[data-id="${CSS.escape(state.popId)}"]`);
-    if (el && findPR(state.popId)) openPopover(state.popId, el); else closePopover();
+    const p = findPR(state.popId);
+    if (!el || !p) closePopover();
+    else if (popSig(p) !== state.popSig) openPopover(state.popId, el, { keepPos: true });
+    else el.classList.add('active');
   }
 }
 
@@ -560,9 +569,17 @@ function renderMonth() {
 }
 
 // ---------------------------------------------------------------- popover do PR
-function openPopover(id, anchor) {
+function openPopover(id, anchor, { keepPos = false } = {}) {
+  // outro PR aberto enquanto o anterior ainda some: grava a escolha dele já e abre este por inteiro
+  if (pendingStatus && pendingStatus.id !== id) {
+    finishPendingStatus();
+    // gravar redesenha a agenda: o bloco clicado foi trocado por um novo, que pode ter mudado de lugar
+    anchor = document.querySelector(`[data-id="${CSS.escape(id)}"]`);
+    if (!anchor) return;
+  }
   const p = findPR(id);
   if (!p) return;
+  state.popSig = popSig(p);
   document.querySelectorAll('.ev.active').forEach((e) => e.classList.remove('active'));
   anchor.classList.add('active');
   state.popId = id;
@@ -608,7 +625,14 @@ function openPopover(id, anchor) {
       ${isHttp(p.url) ? `<a class="btn primary" href="${esc(p.url)}" target="_blank" rel="noopener noreferrer" data-act="open">${K.open}</a>` : ''}
     </div>`;
   pop.classList.remove('hidden');
-  positionPopover(anchor);
+  if (keepPos) keepPopoverInView(); else positionPopover(anchor);
+}
+
+/** Mantém o card onde está, só puxando para dentro da tela se o conteúdo novo tiver crescido. */
+function keepPopoverInView() {
+  const pop = $('#popover');
+  const top = parseFloat(pop.style.top) || 8;
+  pop.style.top = `${Math.max(8, Math.min(top, innerHeight - pop.offsetHeight - 8))}px`;
 }
 
 function positionPopover(anchor) {
@@ -629,21 +653,31 @@ function positionPopover(anchor) {
  * para a agenda não mudar por baixo do card enquanto ele fecha.
  */
 function pickStatus(p, btn) {
-  const pop = $('#popover');
-  if (btn.disabled || pop.classList.contains('closing')) return;
+  if (btn.disabled || pendingStatus) return; // clique duplo no Aprovar: o segundo é ignorado
   btn.classList.add('picked');
-  const id = state.popId;
-  setTimeout(() => {
+  const pop = $('#popover');
+  const ps = { id: p.id, status: btn.dataset.status, timers: [] };
+  pendingStatus = ps;
+  ps.timers.push(setTimeout(() => {
     pop.classList.add('closing');
-    setTimeout(() => {
-      pop.classList.remove('closing');
-      if (state.popId === id) closePopover();
-      setStatus(p, btn.dataset.status);
-    }, 220);
-  }, 120);
+    ps.timers.push(setTimeout(finishPendingStatus, 220));
+  }, 120));
+}
+
+/** Fecha o card da escolha em andamento e grava o status. Pode ser chamado antes da animação acabar. */
+function finishPendingStatus() {
+  const ps = pendingStatus;
+  if (!ps) return;
+  pendingStatus = null;
+  ps.timers.forEach(clearTimeout);
+  $('#popover').classList.remove('closing');
+  if (state.popId === ps.id) closePopover();
+  const p = findPR(ps.id);
+  if (p) setStatus(p, ps.status);
 }
 
 function closePopover() {
+  if (pendingStatus) return finishPendingStatus();
   if (!state.popId) return;
   state.popId = null;
   $('#popover').classList.add('hidden');
@@ -672,14 +706,24 @@ function setStatus(p, status) {
   const why = statusBlock(p, status);
   if (why) return toast(why, { type: 'error' });
   const prev = p.status;
-  state.filters[status] = true;
-  store.set('filters', state.filters);
-  db.setPRStatus(p, status).catch(failed);
+  changeStatus(p, status);
   const undo = !statusBlock({ ...p, status }, prev);
-  toast(`${prRef(p)}${p.title.slice(0, 40)}${p.title.length > 40 ? '…' : ''}: ${CATS[status].label.toLowerCase()}`, {
+  const hidden = state.filters[status] ? '' : ' (oculto pelo filtro)';
+  toast(`${prRef(p)}${p.title.slice(0, 40)}${p.title.length > 40 ? '…' : ''}: ${CATS[status].label.toLowerCase()}${hidden}`, {
     action: undo ? 'Desfazer' : undefined,
-    onAction: () => db.setPRStatus(p, prev).catch(failed),
+    onAction: () => { const cur = findPR(p.id); if (cur) changeStatus(cur, prev); },
   });
+}
+
+/**
+ * Grava o status e já mostra na agenda, sem esperar a volta do banco. Assim a agenda se rearruma no
+ * momento do clique, e não meio segundo depois, quando a pessoa já está mirando o próximo PR.
+ * Se o banco recusar, a recarga que vem depois da gravação desfaz a mudança local.
+ */
+function changeStatus(p, status) {
+  state.prs = state.prs.map((x) => (x.id === p.id ? { ...x, status } : x));
+  renderAll();
+  db.setPRStatus(p, status).catch(failed);
 }
 
 async function copyMessage(p) {

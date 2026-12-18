@@ -326,7 +326,8 @@ svg.i { width: 24px; height: 24px; fill: currentColor; display: block; }
 /* abre e fecha suave (ao escolher um status o card some devagar) */
 .popover:not(.hidden) { animation: pop-in .18s ease-out; }
 .popover { transition: opacity .22s ease, transform .22s ease; }
-.popover.closing { opacity: 0; transform: translateY(8px) scale(.98); pointer-events: none; }
+/* sem pointer-events: none: enquanto some, o card ainda segura o clique (senão ele cai no PR de baixo) */
+.popover.closing { opacity: 0; transform: translateY(8px) scale(.98); }
 @keyframes pop-in { from { opacity: 0; transform: translateY(6px) scale(.98); } }
 .pop-tools { display: flex; justify-content: flex-end; gap: 2px; }
 .pop-main { display: flex; gap: 18px; padding: 4px 20px 10px 22px; }
