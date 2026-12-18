@@ -12,9 +12,53 @@
   --red: #f28b82;
   --now: #ea4335;
   --hover: rgba(255, 255, 255, 0.08);
+  --range: rgba(168, 199, 250, .16);
+  --accent-hover: rgba(168, 199, 250, .08);
+  --red-hover: rgba(242, 139, 130, .1);
+  --ok: #81c995;
+  --backdrop: rgba(0, 0, 0, .55);
+  --shadow: 0 4px 8px 3px rgba(0, 0, 0, .3), 0 1px 3px rgba(0, 0, 0, .5);
+  --shadow-menu: 0 6px 20px rgba(0, 0, 0, .45);
   --hour: 48px;
   color-scheme: dark;
 }
+
+/* ---------- Modo claro (theme.js põe data-theme="light" no <html>) ---------- */
+:root[data-theme="light"] {
+  --bg: #f8fafd;
+  --panel: #ffffff;
+  --surface: #ffffff;
+  --surface-hi: #e9eef6;
+  --line: #c4c7c5;
+  --line-soft: #e1e3e1;
+  --text: #1f1f1f;
+  --muted: #5f6368;
+  --accent: #0b57d0;
+  --on-accent: #ffffff;
+  --red: #b3261e;
+  --now: #ea4335;
+  --hover: rgba(0, 0, 0, .06);
+  --range: rgba(11, 87, 208, .1);
+  --accent-hover: rgba(11, 87, 208, .08);
+  --red-hover: rgba(179, 38, 30, .08);
+  --ok: #188038;
+  --backdrop: rgba(0, 0, 0, .32);
+  --shadow: 0 1px 3px rgba(60, 64, 67, .3), 0 4px 8px 3px rgba(60, 64, 67, .15);
+  --shadow-menu: 0 2px 6px 2px rgba(60, 64, 67, .15), 0 1px 2px rgba(60, 64, 67, .3);
+  color-scheme: light;
+}
+/* as cores de status são tons pastel: como texto ou borda sobre fundo branco, escurece */
+[data-theme="light"] .ev.seen { color: color-mix(in srgb, var(--c) 45%, #000); border-color: color-mix(in srgb, var(--c) 70%, #000); }
+[data-theme="light"] .pop-kind { color: color-mix(in srgb, var(--k) 45%, #000); }
+[data-theme="light"] .search.open { background: var(--surface-hi); }
+[data-theme="light"] .create-btn:hover { background: #f1f4f9; }
+[data-theme="light"] .status-menu { background: var(--surface); }
+[data-theme="light"] .btn.google { border: 1px solid var(--line); }
+[data-theme="light"] .toast { background: #303030; color: #f2f2f2; }
+[data-theme="light"] .toast button { color: #a8c7fa; }
+[data-theme="light"] .toast button:hover { background: rgba(168, 199, 250, .12); }
+[data-theme="light"] .toast.error { background: #f9dedc; color: #410e0b; }
+[data-theme="light"] .toast.error button { color: #0b57d0; }
 
 * { box-sizing: border-box; }
 html, body {
@@ -109,7 +153,7 @@ svg.i { width: 24px; height: 24px; fill: currentColor; display: block; }
   border: 0; border-radius: 16px;
   background: var(--surface); color: var(--text);
   font-weight: 500; cursor: pointer;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, .5), 0 4px 8px 3px rgba(0, 0, 0, .15);
+  box-shadow: var(--shadow);
 }
 .create-btn:hover { background: var(--surface-hi); }
 .spinning svg.i { animation: spin 0.9s linear infinite; }
@@ -127,7 +171,7 @@ svg.i { width: 24px; height: 24px; fill: currentColor; display: block; }
 }
 .mc-day:hover { background: var(--hover); }
 .mc-day.other { color: var(--muted); }
-.mc-day.in-range { background: rgba(168, 199, 250, .16); }
+.mc-day.in-range { background: var(--range); }
 .mc-day.is-today { background: var(--accent); color: var(--on-accent); font-weight: 600; }
 .mc-day i {
   position: absolute; bottom: 2px; left: 50%;
@@ -211,7 +255,7 @@ svg.i { width: 24px; height: 24px; fill: currentColor; display: block; }
 }
 .ev.unseen { background: var(--c); color: #1b1b1b; box-shadow: 0 0 0 1px var(--panel); }
 .ev.seen { background: var(--panel); border: 1px solid var(--c); color: var(--c); }
-.ev:hover, .ev.active { z-index: 3; box-shadow: 0 2px 6px 2px rgba(0, 0, 0, .5); }
+.ev:hover, .ev.active { z-index: 3; box-shadow: var(--shadow); }
 .ev-title, .ev-sub { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ev-title { font-weight: 500; }
 .ev-sub { opacity: .85; }
@@ -276,7 +320,7 @@ svg.i { width: 24px; height: 24px; fill: currentColor; display: block; }
 .popover {
   position: fixed; z-index: 50; width: 420px;
   background: var(--surface); border-radius: 16px;
-  box-shadow: 0 4px 8px 3px rgba(0, 0, 0, .3), 0 1px 3px rgba(0, 0, 0, .5);
+  box-shadow: var(--shadow);
   padding: 8px 8px 16px;
 }
 /* abre e fecha suave (ao escolher um status o card some devagar) */
@@ -306,13 +350,13 @@ svg.i { width: 24px; height: 24px; fill: currentColor; display: block; }
   display: inline-flex; align-items: center;
 }
 .btn.text { background: none; color: var(--accent); }
-.btn.text:hover { background: rgba(168, 199, 250, .08); }
+.btn.text:hover { background: var(--accent-hover); }
 .btn.primary { background: var(--accent); color: var(--on-accent); }
 .btn.primary:hover { filter: brightness(1.06); }
 
 .modal-backdrop {
   position: fixed; inset: 0; z-index: 60;
-  background: rgba(0, 0, 0, .55);
+  background: var(--backdrop);
   display: flex; align-items: center; justify-content: center;
 }
 .modal {
@@ -360,6 +404,12 @@ button.avatar:hover { box-shadow: 0 0 0 4px var(--hover); }
 .pm-name { font-size: 16px; font-weight: 500; }
 .pm-info { margin: 14px 8px 0; padding-left: 18px; font-size: 12px; line-height: 20px; }
 .pm-info li::marker { color: var(--muted); }
+.pm-theme { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 14px 8px 0; font-size: 13px; }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 16px; overflow: hidden; }
+.seg button { height: 28px; padding: 0 12px; border: 0; background: none; color: var(--text); font-size: 12px; cursor: pointer; }
+.seg button + button { border-left: 1px solid var(--line); }
+.seg button:hover { background: var(--hover); }
+.seg button.on { background: var(--range); color: var(--accent); font-weight: 500; }
 .pm-credit { margin: 12px -12px -12px; padding: 10px 12px; border-top: 1px solid var(--line-soft); font-size: 12px; color: var(--muted); text-align: center; }
 
 /* ---------- Login ---------- */
@@ -416,7 +466,7 @@ body.is-dragging, body.is-dragging * { cursor: grabbing !important; user-select:
 .sa-caret[aria-expanded="true"] svg.i { transform: rotate(180deg); }
 .status-menu {
   position: absolute; right: 0; top: calc(100% + 6px); z-index: 5; min-width: 200px; padding: 6px 0;
-  background: var(--surface-hi); border-radius: 10px; box-shadow: 0 6px 20px rgba(0, 0, 0, .45);
+  background: var(--surface-hi); border-radius: 10px; box-shadow: var(--shadow-menu);
 }
 .sm-item {
   display: block; width: 100%; padding: 10px 18px; border: 0; background: none; text-align: left;
@@ -472,7 +522,7 @@ body.is-dragging, body.is-dragging * { cursor: grabbing !important; user-select:
 .pv-sub { font-size: 12px; opacity: .85; }
 .pr-error { margin-top: 10px; color: var(--red); font-size: 13px; }
 .btn.danger { color: var(--red); }
-.btn.danger:hover { background: rgba(242, 139, 130, .1); }
+.btn.danger:hover { background: var(--red-hover); }
 .create-btn .plus { width: 36px; height: 36px; margin: 0 -4px 0 -8px; }
 
 @media (max-width: 760px) {
@@ -497,7 +547,7 @@ img.avatar { object-fit: cover; padding: 0; }
 .status-chip:disabled { opacity: .35; cursor: not-allowed; }
 .status-chip:disabled:hover { background: none; }
 .pop-row .warn { color: var(--red); font-size: 12px; }
-.approved-by svg.i { color: #81c995; }
+.approved-by svg.i { color: var(--ok); }
 .ev.to-review { box-shadow: inset 4px 0 0 rgba(0, 0, 0, .35), 0 0 0 1px var(--panel); }
 
 .reviewer-match:empty { display: none; }
@@ -505,18 +555,18 @@ img.avatar { object-fit: cover; padding: 0; }
 .rm-head { font-size: 12px; color: var(--muted); }
 .rm-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr); align-items: center; gap: 8px; font-size: 13px; }
 .rm-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.rm-row.ok .rm-name::before { content: "✓ "; color: #81c995; }
+.rm-row.ok .rm-name::before { content: "✓ "; color: var(--ok); }
 .rm-row.missing .rm-name::before { content: "! "; color: var(--red); font-weight: 700; }
 .rm-row select {
   min-width: 0; height: 32px; padding: 0 8px; border-radius: 8px; border: 1px solid var(--line);
   background: var(--surface); color: var(--text); font: inherit; font-size: 12px;
 }
-.rejected-by svg.i { color: #f28b82; }
+.rejected-by svg.i { color: var(--red); }
 .rev-field { position: relative; }
 .rev-suggest {
   position: absolute; left: 0; right: 0; top: 100%; margin-top: 4px; z-index: 20;
   display: grid; padding: 4px; border-radius: 8px; border: 1px solid var(--line);
-  background: var(--surface); box-shadow: 0 6px 20px rgba(0, 0, 0, .45);
+  background: var(--surface); box-shadow: var(--shadow-menu);
 }
 .rev-suggest.hidden { display: none; }
 .rs-item {

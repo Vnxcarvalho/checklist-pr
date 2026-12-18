@@ -6,17 +6,20 @@
   <title>Política de privacidade · PR Agenda</title>
   <link rel="icon" type="image/png" href="icon.png" />
   <link rel="apple-touch-icon" href="apple-touch-icon.png" />
+  <script src="theme.js"></script>
   <style>
-    body { margin: 0; background: #131314; color: #e3e3e3; font: 15px/1.6 Roboto, "Segoe UI", system-ui, sans-serif; }
+    :root { --bg: #131314; --text: #e3e3e3; --body: #c4c7c5; --muted: #9aa0a6; --link: #a8c7fa; --line: #2e3033; color-scheme: dark; }
+    :root[data-theme="light"] { --bg: #f8fafd; --text: #1f1f1f; --body: #3c4043; --muted: #5f6368; --link: #0b57d0; --line: #e1e3e1; color-scheme: light; }
+    body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.6 Roboto, "Segoe UI", system-ui, sans-serif; }
     main { max-width: 720px; margin: 0 auto; padding: 48px 24px 64px; }
     h1 { font-weight: 400; font-size: 28px; margin: 0 0 4px; }
     h2 { font-weight: 500; font-size: 17px; margin: 28px 0 6px; }
-    p, li { color: #c4c7c5; }
-    a { color: #a8c7fa; }
-    .muted { color: #9aa0a6; font-size: 13px; }
-    footer { margin-top: 40px; padding-top: 16px; border-top: 1px solid #2e3033; color: #9aa0a6; font-size: 12px; text-align: center; }
-    footer a { color: #9aa0a6; text-decoration: none; display: inline-flex; align-items: center; gap: 4px; vertical-align: bottom; }
-    footer a:hover { color: #e3e3e3; }
+    p, li { color: var(--body); }
+    a { color: var(--link); }
+    .muted { color: var(--muted); font-size: 13px; }
+    footer { margin-top: 40px; padding-top: 16px; border-top: 1px solid var(--line); color: var(--muted); font-size: 12px; text-align: center; }
+    footer a { color: var(--muted); text-decoration: none; display: inline-flex; align-items: center; gap: 4px; vertical-align: bottom; }
+    footer a:hover { color: var(--text); }
   </style>
 </head>
 <body>
