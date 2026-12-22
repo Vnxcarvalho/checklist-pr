@@ -121,6 +121,7 @@ const state = {
   cursor: startOfDay(new Date()),
   miniCursor: firstOfMonth(new Date()),
   prs: [],
+  dismissed: store.get('dismissed', []), // avisos ao autor que a pessoa já fechou (ver noticeKey)
   reactions: new Map(), // id do item -> [{ uid, emoji }]
   filters: { review: true, changes: true, approved: true, rejected: true, merged: true, ...store.get('filters', {}) },
   origin: { mine: true, toReview: true, ...store.get('origin', {}) },
@@ -384,8 +385,59 @@ function focusPR(id) {
   renderAll();
   requestAnimationFrame(() => {
     const el = document.querySelector(`[data-id="${CSS.escape(id)}"]`);
-    if (el) { el.scrollIntoView({ block: 'center' }); openPopover(id, el); }
+    if (!el) return;
+    // centraliza rolando só a agenda: scrollIntoView rolaria também a página, escondendo a barra do topo
+    const body = $('#tgBody');
+    body.scrollTop += el.getBoundingClientRect().top - body.getBoundingClientRect().top - (body.clientHeight - el.offsetHeight) / 2;
+    openPopover(id, el);
   });
+}
+
+// ---------------------------------------------------------------- aviso ao autor
+const noticeKey = (p) => `${p.id}|${p.status}|${p.statusAt}`;
+const NOTICE_DAYS = 14; // reprovado há mais tempo que isso não avisa mais
+
+/** Itens da pessoa que outro devolveu: com ajustes a fazer, ou reprovados há pouco. Some quando ela fecha o aviso. */
+function returnedItems() {
+  const since = Date.now() - NOTICE_DAYS * 864e5;
+  return state.prs.filter((p) => isAuthor(p) && p.statusBy !== state.profile.uid && !state.dismissed.includes(noticeKey(p))
+    && (p.status === 'changes' || (p.status === 'rejected' && new Date(p.statusAt) > since)))
+    .sort((a, b) => new Date(b.statusAt) - new Date(a.statusAt));
+}
+
+/** Faixa acima da agenda com os itens devolvidos. Retorna quantos são. */
+function renderNotice() {
+  const list = state.profile ? returnedItems() : [];
+  const el = $('#notice');
+  el.classList.toggle('hidden', !list.length);
+  const n = (status) => list.filter((p) => p.status === status).length;
+  const c = n('changes');
+  const r = n('rejected');
+  const text = [c && `${c} ${c > 1 ? 'itens seus precisam' : 'item seu precisa'} de ajustes`,
+    r && `${r} ${r > 1 ? 'itens seus foram reprovados' : 'item seu foi reprovado'}`].filter(Boolean).join(' · ');
+  const html = list.length ? `<b>${text}</b>
+    <div class="notice-items">${list.map((p) => `<button data-notice="${esc(p.id)}" style="--c:${CATS[p.status].color}" title="${esc(CATS[p.status].label + ': ' + prRef(p) + p.title)}"><span>${esc(prRef(p) + p.title)}</span></button>`).join('')}</div>
+    <button class="icon-btn sm" data-notice-close title="Fechar aviso" aria-label="Fechar aviso">${icon('close')}</button>` : '';
+  if (el.dataset.html !== html) { el.innerHTML = html; el.dataset.html = html; } // sem mudança, não redesenha (nem relê em voz alta)
+  return list.length;
+}
+
+function dismissNotice(items) {
+  state.dismissed = [...state.dismissed, ...items.map(noticeKey)].slice(-300);
+  store.set('dismissed', state.dismissed);
+  renderAll();
+}
+
+/** Abre o item do aviso, mesmo que os filtros ou a pesquisa o estejam escondendo. */
+function openFromNotice(id) {
+  const p = findPR(id);
+  if (!p) return;
+  state.origin.mine = true;
+  state.who = '';
+  state.search = '';
+  $('#searchInput').value = '';
+  if (p.status === 'rejected') dismissNotice([p]); // visto: não há mais o que fazer
+  focusPR(id);
 }
 
 // ---------------------------------------------------------------- dados derivados
@@ -461,7 +513,8 @@ function renderAll() {
   renderStats();
   renderView();
   const pending = state.prs.filter((p) => p.status === 'review' && (isAuthor(p) || isReviewer(p))).length;
-  document.title = pending ? `(${pending}) PR Agenda` : 'PR Agenda';
+  const count = pending + renderNotice();
+  document.title = count ? `(${count}) PR Agenda` : 'PR Agenda';
   // card aberto: com uma escolha de status em andamento, não mexe (ele já está sumindo). Senão só
   // redesenha se o PR mudou, e sem mudar o card de lugar, para ele não pular embaixo do mouse.
   if (state.popId && !pendingStatus) {
@@ -745,7 +798,7 @@ function openPopover(id, anchor, { keepPos = false } = {}) {
     ${deadline ? `<div class="pop-row${isOverdue(p) ? ' late' : ''}">${icon('clock')}<span>${isOverdue(p) ? 'Atrasado: o prazo era' : 'Prazo:'} ${fmtWhen(deadline)}</span></div>` : ''}
     ${rejected ? `<div class="pop-row rejected-by">${icon('person')}<span>Reprovado por <b>${esc(rejected.name)}</b>${p.statusAt ? ` · ${fmtWhen(new Date(p.statusAt))}` : ''}</span></div>` : ''}
     ${approved ? `<div class="pop-row approved-by">${icon('person')}<span>Aprovado por <b>${esc(approvedNames)}</b>${p.approvedAt ? ` · ${fmtWhen(new Date(p.approvedAt))}` : ''}</span></div>` : ''}
-    ${p.changesNote && pending ? `<div class="pop-row pop-changes">${icon('chat')}<div><b>${p.status === 'changes' ? `Ajustes solicitados${userByUid(p.statusBy) ? ` por ${esc(userByUid(p.statusBy).name)}` : ''}` : 'Últimos ajustes solicitados'}</b><p>${esc(p.changesNote)}</p></div></div>` : ''}
+    ${p.changesNote && (pending || rejected) ? `<div class="pop-row pop-changes">${icon('chat')}<div><b>${rejected ? 'Motivo da reprovação' : p.status === 'changes' ? `Ajustes solicitados${userByUid(p.statusBy) ? ` por ${esc(userByUid(p.statusBy).name)}` : ''}` : 'Último retorno da revisão'}</b><p>${esc(p.changesNote)}</p></div></div>` : ''}
     ${p.url ? `<div class="pop-row">${icon('link')}${isHttp(p.url)
       ? `<a href="${esc(p.url)}" target="_blank" rel="noopener noreferrer" data-act="open" class="pop-link">${esc(p.url)}</a>`
       : `<span>${esc(p.url)}</span>`}</div>` : ''}
@@ -856,7 +909,7 @@ function statusBlock(p, status) {
   return 'Você não está marcado neste item.';
 }
 
-function setStatus(p, status, note = '') {
+function setStatus(p, status, note) {
   if (p.status === status) return;
   const why = statusBlock(p, status);
   if (why) return toast(why, { type: 'error' });
@@ -875,7 +928,7 @@ function setStatus(p, status, note = '') {
   const hidden = state.filters[status] ? '' : ' (oculto pelo filtro)';
   toast(`${prRef(p)}${p.title.slice(0, 40)}${p.title.length > 40 ? '…' : ''}: ${CATS[status].label.toLowerCase()}${hidden}`, {
     action: undo ? 'Desfazer' : undefined,
-    onAction: () => { const cur = findPR(p.id); if (cur) changeStatus(cur, prev, undefined, prevNote); },
+    onAction: () => { const cur = findPR(p.id); if (cur) changeStatus(cur, prev, undefined, prevNote || ''); },
   });
 }
 
@@ -883,19 +936,26 @@ function setStatus(p, status, note = '') {
  * Grava o status e já mostra na agenda, sem esperar a volta do banco. Assim a agenda se rearruma no
  * momento do clique, e não meio segundo depois, quando a pessoa já está mirando o próximo PR.
  * Se o banco recusar, a recarga que vem depois da gravação desfaz a mudança local.
- * note = quais ajustes foram pedidos (só vale para o status "changes").
+ * note = os ajustes pedidos ou o motivo da reprovação; sem ele, o texto que já existe fica como está.
  */
-function changeStatus(p, status, local = { status, statusBy: state.profile.uid, statusAt: new Date().toISOString() }, note = '') {
-  if (status === 'changes') local = { ...local, changesNote: note };
+function changeStatus(p, status, local = { status, statusBy: state.profile.uid, statusAt: new Date().toISOString() }, note) {
+  if (note !== undefined) local = { ...local, changesNote: note };
   state.prs = state.prs.map((x) => (x.id === p.id ? { ...x, ...local } : x));
   renderAll();
   db.setPRStatus(p, status, note).catch(failed);
 }
 
-// "Solicitar ajustes": janela para escrever o que precisa mudar
-let changesFor = null; // id do item
-function openChanges(p) {
-  changesFor = p.id;
+// "Solicitar ajustes" e "Reprovar": janela para escrever o que precisa mudar ou o motivo
+const NOTE_DIALOG = {
+  changes: { label: 'Quais ajustes são necessários? (opcional)', hint: 'Escreva o que precisa mudar', already: 'Outra pessoa já solicitou ajustes neste item.' },
+  rejected: { label: 'Por que está reprovando? (opcional)', hint: 'Escreva o motivo', already: 'Outra pessoa já reprovou este item.' },
+};
+let changesFor = null; // { id, status }
+function openChanges(p, status) {
+  changesFor = { id: p.id, status };
+  $('#changesTitle').textContent = $('#changesSend').textContent = STATUS_ACTION[status];
+  $('#changesLabel').textContent = NOTE_DIALOG[status].label;
+  $('#changesForm').note.placeholder = NOTE_DIALOG[status].hint;
   $('#changesItem').textContent = prRef(p) + p.title;
   $('#changesForm').reset();
   $('#changesModal').classList.remove('hidden');
@@ -906,12 +966,13 @@ function closeChanges() {
   $('#changesModal').classList.add('hidden');
 }
 function sendChanges() {
-  const p = findPR(changesFor);
+  const { id, status } = changesFor;
+  const p = findPR(id);
   const note = $('#changesForm').note.value.trim();
-  if (p?.status === 'changes') return toast('Outra pessoa já solicitou ajustes neste item.', { type: 'error' });
+  if (p?.status === status) return toast(NOTE_DIALOG[status].already, { type: 'error' });
   closeChanges();
   closePopover();
-  if (p) setStatus(p, 'changes', note);
+  if (p) setStatus(p, status, note);
   else toast('Este item não está mais na agenda.', { type: 'error' });
 }
 
@@ -1570,7 +1631,7 @@ function bind() {
       if (open) placeStatusMenu(menu, a.parentElement);
     } else if (act === 'react-toggle') a.setAttribute('aria-expanded', String(!a.nextElementSibling.classList.toggle('hidden')));
     else if (act === 'react') toggleReaction(p, a.dataset.emoji);
-    else if (act === 'status' && a.dataset.status === 'changes') openChanges(p);
+    else if (act === 'status' && NOTE_DIALOG[a.dataset.status]) openChanges(p, a.dataset.status);
     else if (act === 'status') pickStatus(p, a);
   };
 
@@ -1629,6 +1690,11 @@ function bind() {
   $('#prDelete').onclick = () => { const p = findPR(state.editing); closePrDialog(); if (p) deletePR(p); };
   $('#prModal').onclick = (e) => { if (e.target.id === 'prModal' || e.target.closest('[data-close]')) closePrDialog(); };
 
+  $('#notice').onclick = (e) => {
+    const item = e.target.closest('[data-notice]');
+    if (item) openFromNotice(item.dataset.notice);
+    else if (e.target.closest('[data-notice-close]')) dismissNotice(returnedItems());
+  };
   $('#changesModal').onclick = (e) => {
     e.stopPropagation();
     if (e.target.closest('[data-close]')) closeChanges(); // clicar fora não fecha, para não perder o texto

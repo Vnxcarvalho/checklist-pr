@@ -64,6 +64,7 @@
       </p>
     </aside>
     <main class="main">
+      <div class="notice hidden" id="notice" role="status"></div>
       <div class="cal-panel" id="calPanel"></div>
     </main>
   </div>
@@ -156,19 +157,19 @@
     </div>
   </div>
 
-  <!-- Solicitar ajustes: o que precisa mudar -->
+  <!-- Solicitar ajustes ou Reprovar: o que precisa mudar ou o motivo -->
   <div class="modal-backdrop hidden" id="changesModal">
     <form class="modal" id="changesForm" role="dialog" aria-modal="true" aria-labelledby="changesTitle" autocomplete="off">
       <div class="pr-head">
         <button type="button" class="icon-btn" data-close title="Fechar (Esc)" data-icon="close"></button>
-        <h2 id="changesTitle">Solicitar ajustes</h2>
+        <h2 id="changesTitle"></h2>
       </div>
       <p class="muted" id="changesItem"></p>
-      <label class="field"><span>Quais ajustes são necessários? (opcional)</span><textarea name="note" rows="6" maxlength="2000" placeholder="Escreva o que precisa mudar"></textarea></label>
+      <label class="field"><span id="changesLabel"></span><textarea name="note" rows="6" maxlength="2000"></textarea></label>
       <div class="modal-actions">
         <div class="spacer"></div>
         <button type="button" class="btn text" data-close>Cancelar</button>
-        <button type="submit" class="btn primary">Solicitar ajustes</button>
+        <button type="submit" class="btn primary" id="changesSend"></button>
       </div>
     </form>
   </div>

@@ -192,7 +192,7 @@ create table if not exists public.prs (
 -- quem já aprovou, quando o tipo exige mais de um aprovador: [{ id, name, at }]
 alter table public.prs add column if not exists approvals jsonb not null default '[]';
 
--- o que foi pedido em "Solicitar ajustes"
+-- o que foi pedido em "Solicitar ajustes" ou o motivo de "Reprovar"
 alter table public.prs add column if not exists changes_note text not null default '' check (char_length(changes_note) <= 2000);
 
 -- Requisição DBA: nome dos objetos do script (tabelas, colunas, procedures, views, functions…)
@@ -381,8 +381,8 @@ begin
     raise exception 'Você não está marcado neste item.' using errcode = '42501';
   end if;
 
-  -- o texto dos ajustes só muda no momento em que alguém solicita ajustes
-  if new.status <> 'changes' or old.status = 'changes' then
+  -- o texto só muda junto com o status: ao solicitar ajustes ou reprovar, ou quando quem fez isso desfaz
+  if new.status = old.status or not (new.status in ('changes', 'rejected') or old.status_by is not distinct from me) then
     new.changes_note := old.changes_note;
   end if;
 
@@ -509,7 +509,7 @@ begin
     elsif n -> 'status' is distinct from o -> 'status' then
       act := 'pr_status';
       det := det || jsonb_build_object('from', o ->> 'status', 'to', n ->> 'status');
-      if n ->> 'status' = 'changes' and n ->> 'changes_note' <> '' then
+      if n ->> 'status' in ('changes', 'rejected') and n ->> 'changes_note' <> '' then
         det := det || jsonb_build_object('note', n ->> 'changes_note');
       end if;
     elsif jsonb_array_length(n -> 'approvals') > jsonb_array_length(o -> 'approvals') then act := 'pr_approval';

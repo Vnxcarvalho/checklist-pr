@@ -179,8 +179,11 @@ Solicitar ajustes, Voltar para revisão e Concluir. O que você não pode usar f
 fecha sozinho. No mesmo card dá para **copiar a mensagem no padrão** (para mandar de novo no Chat), editar,
 excluir e abrir o PR.
 
-**Solicitar ajustes** abre uma janela para escrever o que precisa mudar (opcional). O texto aparece no card enquanto o
-item não é decidido, e fica no Histórico.
+**Solicitar ajustes** e **Reprovar** abrem uma janela para escrever o que precisa mudar ou o motivo (opcional). O texto
+aparece no card até o item ser aprovado, e fica no Histórico.
+
+**Aviso ao autor:** quando alguém devolve um item seu, uma faixa acima da agenda mostra quais precisam de ajustes e quais
+foram reprovados nos últimos 14 dias. Clicar abre o item. Eles também contam no número do título da aba.
 
 **Reações:** a carinha no card abre 👍 e 🍅. Quem vê o item pode reagir (menos o papel Somente leitura); clicar de novo
 tira a reação, e passar o mouse mostra quem reagiu.

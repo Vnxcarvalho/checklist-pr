@@ -225,7 +225,7 @@ const toPR = (r) => ({
   reviewerLinks: (r.reviewer_links || []).map((x) => x || ''),
   reviewerUids: r.reviewer_ids || [],
   status: r.status,
-  changesNote: r.changes_note || '', // o que foi pedido em "Solicitar ajustes"
+  changesNote: r.changes_note || '', // ajustes pedidos ou motivo da reprovação
   statusAt: r.status_at,
   statusBy: r.status_by,
   approvedBy: r.approved_by,
@@ -320,5 +320,5 @@ export const insertPR = (p) => write(sb.from('prs').insert({ id: p.id, ...fromPR
 export const updatePR = (p) => write(sb.from('prs').update(fromPR(p)).eq('id', p.id));
 export const deletePR = (p) => write(sb.from('prs').delete().eq('id', p.id));
 
-/** Muda só o status (com o texto do que ajustar, em "changes"). Ao aprovar, o banco grava quem aprovou e quando. */
-export const setPRStatus = (p, status, note = '') => write(sb.from('prs').update({ status, ...(status === 'changes' ? { changes_note: note } : {}) }).eq('id', p.id));
+/** Muda só o status (e, se vier, o texto dos ajustes ou do motivo). Ao aprovar, o banco grava quem aprovou e quando. */
+export const setPRStatus = (p, status, note) => write(sb.from('prs').update({ status, ...(note === undefined ? {} : { changes_note: note }) }).eq('id', p.id));
