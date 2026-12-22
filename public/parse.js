@@ -142,3 +142,137 @@ export function detectSqlDialect(script) {
   if (/::\w|\bserial\b|\bilike\b|\$\$|\bnow\s*\(\)|\breturning\b/i.test(code)) return 'POSTGRES';
   return '';
 }
+
+// ---- Requisição DBA: objetos em que o script mexe
+const PART = '(?:\\[[^\\]]+\\]|"[^"]+"|[\\p{L}_#@][\\p{L}\\p{N}_$#@]*)';
+const NAME = '(' + PART + '(?:\\s*\\.\\s*(?:' + PART + ')?){0,3})';
+const sqlRe = (src, flags = 'giu') => new RegExp(src.replace(/NAME/g, () => NAME), flags);
+const OBJ_TYPE = {
+  table: 'Tabela', view: 'View', proc: 'Procedure', procedure: 'Procedure', function: 'Function', trigger: 'Trigger', index: 'Índice',
+  sequence: 'Sequence', type: 'Tipo', schema: 'Schema', database: 'Banco', synonym: 'Sinônimo', policy: 'Policy',
+};
+// palavras que podem vir no lugar do nome e não são objeto ("ON DELETE CASCADE", "AFTER INSERT AS"...)
+const NOT_NAME = new Set(('as on or and if not exists set from into select values where with to only cascade no restrict function procedure ' +
+  'immediate then when begin end default output top table view index all current lateral').split(' '));
+const NOT_COLUMN = /^(constraint|primary|foreign|unique|check|index|key|like|exclude|period|default)\b/i;
+
+/** Tira comentários, textos entre aspas e corpos $$…$$ (menos o do bloco DO, que é executado na hora). */
+function stripSql(sql) {
+  return sql.replace(/--[^\n]*|\/\*[\s\S]*?\*\/|'(?:[^']|'')*'|"[^"]*"|\[[^\]\n]*\]|\$(\w*)\$([\s\S]*?)\$\1\$/g, (m, _tag, body, at) => {
+    if (m[0] === '"' || m[0] === '[') return m;
+    if (m[0] === "'") return "''";
+    if (m[0] !== '$') return ' ';
+    return /\bdo\s*(language\s+\w+\s*)?$/i.test(sql.slice(0, at)) ? ' ' + stripSql(body) + ' ' : "''";
+  });
+}
+
+/** Separa por vírgula, sem quebrar o que está entre parênteses. */
+function splitTop(s) {
+  const out = [''];
+  let depth = 0;
+  for (const c of s) {
+    if (c === '(') depth++;
+    if (c === ')' && --depth < 0) break;
+    if (c === ',' && !depth) out.push(''); else out[out.length - 1] += c;
+  }
+  return out.map((x) => x.trim()).filter(Boolean);
+}
+
+const cleanName = (n) => n.replace(/[[\]"]/g, '').replace(/\s*\.\s*/g, '.').trim();
+const firstName = (s) => { const m = s.match(sqlRe('^' + PART, 'iu')); return m ? cleanName(m[0]) : ''; };
+
+/** Colunas que um ALTER TABLE cria, altera, renomeia ou apaga. */
+function alteredColumns(rest) {
+  const cols = [];
+  let adding = false; // "ADD a INT, b INT": a vírgula continua o mesmo comando
+  for (const part of splitTop(rest)) {
+    const m = part.replace(/^with\s+(no)?check\s+/i, '').match(/^(add|drop|alter|modify|rename)\s+(column\s+)?(if\s+(not\s+)?exists\s+)?([\s\S]*)$/i);
+    if (!m && !adding) continue;
+    const target = m ? m[5] : part;
+    if (m) adding = /^(add|drop)$/i.test(m[1]);
+    if (NOT_COLUMN.test(target) || (m && /^rename$/i.test(m[1]) && /^to\b/i.test(target))) continue;
+    cols.push(firstName(target));
+  }
+  return cols.filter(Boolean);
+}
+
+/**
+ * Objetos em que o script mexe, um por linha: "Tabela: dbo.Pessoa (colunas: Email, Nome)".
+ * Conta o que é criado, alterado, apagado, gravado ou executado. O que só é lido entra apenas quando o script
+ * inteiro é consulta, e o que está dentro do corpo de uma procedure, function ou trigger não entra.
+ */
+export function extractSqlObjects(script) {
+  const found = new Map();
+  const add = (type, rawName, at, cols = []) => {
+    const name = cleanName(rawName);
+    if (!name || /^[#@]/.test(name) || NOT_NAME.has(name.toLowerCase())) return; // #temp e @variável não são objetos
+    const key = type + '|' + name.toLowerCase();
+    const o = found.get(key) || { type, name, at, cols: [] };
+    o.at = Math.min(o.at, at);
+    for (const c of cols) if (!o.cols.some((x) => x.toLowerCase() === c.toLowerCase())) o.cols.push(c);
+    found.set(key, o);
+  };
+
+  const batches = stripSql(String(script || '').replace(/\r\n/g, '\n')).split(/^[ \t]*go(?:[ \t]+\d+)?[ \t]*;?[ \t]*$/im);
+  batches.forEach((whole, i) => {
+    let sql = whole;
+    const pos = (at) => i * 1e7 + at;
+    const each = (src, fn) => { for (const m of sql.matchAll(sqlRe(src))) fn(m); };
+
+    // corpo de procedure/function/trigger do SQL Server vai até o GO: corta para não ler o que está dentro
+    for (const m of sql.matchAll(/\b(?:create|alter)\s+(?:or\s+(?:replace|alter)\s+)?(?:proc|procedure|function|trigger)\b/gi)) {
+      const stmt = sql.slice(m.index).split(';')[0];
+      const body = stmt.search(/\b(as|begin)\b/i);
+      if (body >= 0 && !/\bas\s+''/i.test(stmt)) { sql = sql.slice(0, m.index + body); break; }
+    }
+
+    each('\\b(create|alter|drop)\\s+((?:or\\s+(?:replace|alter)|unique|clustered|nonclustered|columnstore|materialized|unlogged|constraint|recursive|global|local|temp|temporary)\\s+)*' +
+      '(table|view|proc|procedure|function|trigger|index|sequence|type|schema|database|synonym|policy)\\s+(?:concurrently\\s+)?(?:if\\s+(?:not\\s+)?exists\\s+)?(?:only\\s+)?NAME', (m) => {
+      if (/\btemp(orary)?\s/i.test(m[0].slice(0, m[0].length - m[4].length))) return;
+      const verb = m[1].toLowerCase();
+      const kind = m[3].toLowerCase();
+      const rest = sql.slice(m.index + m[0].length);
+      // fim do comando: ";" ou, sem ele (comum no SQL Server), a linha que abre outro comando
+      const stmt = rest.split(/;|\n\s*(?=(?:create|insert|update|delete|select|exec|execute|if|declare|print|begin|end|merge|truncate|grant|commit)\b|(?:alter|drop)\s+(?:table|view|proc|procedure|function|trigger|index|sequence|type|schema|database|synonym|policy)\b)/i)[0];
+      let cols = [];
+      if (kind === 'table' && verb === 'alter') cols = alteredColumns(stmt);
+      if (kind === 'table' && verb === 'create' && /^\s*\(/.test(stmt)) {
+        cols = splitTop(stmt.replace(/^\s*\(/, '')).filter((c) => !NOT_COLUMN.test(c)).map(firstName).filter(Boolean);
+      }
+      add(OBJ_TYPE[kind], m[4], pos(m.index), cols);
+      if (verb === 'drop') for (const n of stmt.matchAll(sqlRe('\\G,\\s*NAME'.replace('\\G', '(?<=^|,[^,]*)')))) add(OBJ_TYPE[kind], n[1], pos(m.index));
+      if (['index', 'trigger', 'policy'].includes(kind)) {
+        const on = stmt.match(sqlRe('\\bon\\s+(?:only\\s+)?NAME', 'iu'));
+        if (on) add('Tabela', on[1], pos(m.index));
+      }
+    });
+
+    // "UPDATE p SET … FROM dbo.Pessoa p": troca o apelido pela tabela
+    const real = (name, at) => {
+      if (/[.[\]"]/.test(name)) return name;
+      const m = sql.slice(at).split(';')[0].match(sqlRe('(?:\\bfrom|\\bjoin|,)\\s*NAME\\s+(?:as\\s+)?' + name.replace(/[$]/g, '\\$&') + '(?![\\p{L}\\p{N}_])', 'iu'));
+      return m && !NOT_NAME.has(m[1].toLowerCase()) ? m[1] : name;
+    };
+    const top = '(?:top\\s*\\([^)]*\\)\\s*)?';
+    each('\\binsert\\s+' + top + '(?:into\\s+)?NAME', (m) => add('Tabela', m[1], pos(m.index)));
+    each('\\binto\\s+NAME\\s+from\\b', (m) => add('Tabela', m[1], pos(m.index)));
+    each('\\bupdate\\s+' + top + '(?:only\\s+)?NAME(?:\\s+(?:as\\s+)?[\\p{L}_]\\w*)?\\s+set\\b', (m) => add('Tabela', real(m[1], m.index), pos(m.index)));
+    each('(?<!\\bon\\s+)\\bdelete\\s+' + top + '(?:from\\s+)?(?:only\\s+)?NAME', (m) => add('Tabela', real(m[1], m.index), pos(m.index)));
+    each('\\bmerge\\s+' + top + '(?:into\\s+)?NAME', (m) => add('Tabela', m[1], pos(m.index)));
+    each('\\btruncate\\s+(?:table\\s+)?NAME', (m) => add('Tabela', m[1], pos(m.index)));
+    each('(?:^|[;\\n]|\\bbegin\\b)\\s*(?:exec|execute|call)\\s+(?:@\\w+\\s*=\\s*)?NAME', (m) => {
+      if (!/(^|\.)(sp|xp)_/i.test(cleanName(m[1]))) add('Procedure', m[1], pos(m.index)); // sp_/xp_ = do próprio SQL Server
+    });
+  });
+
+  if (!found.size) {
+    // só consulta: vale o que ela lê, menos os nomes criados no WITH e as funções
+    const sql = batches.join('\n');
+    const ctes = new Set([...sql.matchAll(sqlRe('NAME\\s*(?:\\([^)]*\\)\\s*)?as\\s*(?:(?:not\\s+)?materialized\\s*)?\\(\\s*select\\b'))].map((m) => cleanName(m[1]).toLowerCase()));
+    for (const m of sql.matchAll(sqlRe('\\b(?:from|join)\\s+(?:only\\s+)?NAME(?![\\p{L}\\p{N}_$#@.])(?!\\s*\\()'))) {
+      if (!ctes.has(cleanName(m[1]).toLowerCase())) add('Tabela/View', m[1], m.index);
+    }
+  }
+  return [...found.values()].sort((a, b) => a.at - b.at)
+    .map((o) => o.type + ': ' + o.name + (o.cols.length ? ' (colunas: ' + o.cols.join(', ') + ')' : '')).join('\n');
+}

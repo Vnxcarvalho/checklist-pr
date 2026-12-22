@@ -29,6 +29,7 @@
         <option value="month">Mês</option>
       </select>
     </div>
+    <button class="icon-btn hidden" id="settingsBtn" title="Configurações" aria-label="Configurações" aria-haspopup="dialog" data-icon="gear"></button>
     <button class="avatar" id="avatar" title=""></button>
   </header>
 
@@ -43,6 +44,7 @@
       <section class="side-section">
         <h3>Mostrar</h3>
         <ul class="cal-list" id="originList"></ul>
+        <select class="who-filter hidden" id="whoFilter" aria-label="Filtrar por equipe ou pessoa"></select>
       </section>
       <section class="side-section">
         <h3>Tipo</h3>
@@ -118,6 +120,7 @@
           <label class="field"><span id="lblRepo">Repositório</span><input name="repo" required spellcheck="false" /></label>
           <label class="field hidden" id="dbField"><span>Banco / servidor</span><select name="db"><option value="">Escolha…</option><option value="POSTGRES">PostgreSQL</option><option value="SQL SERVER">SQL Server</option></select></label>
           <label class="field"><span id="lblTitle">Título</span><input name="title" required /></label>
+          <label class="field hidden" id="objField"><span>Nome do Objeto (Tabelas, colunas, procedures, views, functions etc.)</span><textarea name="objects" rows="3" spellcheck="false" placeholder="Preenchido pelo script. Confira e ajuste se precisar."></textarea></label>
           <label class="field"><span id="lblUrl">Link do PR</span><input name="url" type="url" spellcheck="false" /></label>
           <label class="field rev-field"><span id="lblReviewers">Revisores</span><input name="reviewers" placeholder="Nome - cargo; outro nome" autocomplete="off" /><div class="rev-suggest hidden" id="revSuggest" role="listbox"></div></label>
           <div class="reviewer-match" id="reviewerMatch"></div>
@@ -138,6 +141,36 @@
         <button type="submit" class="btn primary" id="prSave">Enviar</button>
       </div>
     </form>
+  </div>
+
+  <!-- painel dos administradores (conteúdo em admin.js) -->
+  <div class="modal-backdrop hidden" id="adminModal">
+    <div class="modal admin-modal" role="dialog" aria-modal="true" aria-labelledby="adminTitle">
+      <div class="pr-head">
+        <button type="button" class="icon-btn" data-close title="Fechar (Esc)" data-icon="close"></button>
+        <h2 id="adminTitle">Configurações</h2>
+      </div>
+      <div class="admin-tabs" id="adminTabs" role="tablist"></div>
+      <div class="pr-error hidden" id="adminError" role="alert"></div>
+      <div id="adminBody"></div>
+    </div>
+  </div>
+
+  <!-- Requisição DBA: texto completo, como foi colado -->
+  <div class="modal-backdrop hidden" id="rawModal">
+    <div class="modal raw-modal" role="dialog" aria-modal="true" aria-labelledby="rawTitle">
+      <div class="pr-head">
+        <button type="button" class="icon-btn" data-close title="Fechar (Esc)" data-icon="close"></button>
+        <h2 id="rawTitle">Script completo</h2>
+      </div>
+      <section id="rawObjects" aria-label="Nome do Objeto"></section>
+      <pre id="rawText" tabindex="0"></pre>
+      <div class="modal-actions">
+        <div class="spacer"></div>
+        <button type="button" class="btn text" data-close>Fechar</button>
+        <button type="button" class="btn primary" id="rawCopy">Copiar tudo</button>
+      </div>
+    </div>
   </div>
 
   <div class="toasts" id="toasts"></div>

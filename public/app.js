@@ -1,5 +1,6 @@
-import { parseChatMessage, splitTags, parseUrl, reviewerName, formatMessage, splitSqlScript, detectSqlDialect } from './parse.js';
+import { parseChatMessage, splitTags, parseUrl, reviewerName, formatMessage, splitSqlScript, detectSqlDialect, extractSqlObjects } from './parse.js';
 import * as db from './db.js';
+import { createAdmin } from './admin.js';
 
 // ---------------------------------------------------------------- constantes
 // cada status do PR é uma "agenda", como no Google Calendar
@@ -46,6 +47,7 @@ const ICONS = {
   chevR: 'M10 6 8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z',
   chevD: 'M7.41 8.59 12 13.17l4.59-4.58L18 10l-6 6-6-6z',
   search: 'M15.5 14h-.79l-.28-.27A6.47 6.47 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z',
+  gear: 'M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58a.49.49 0 0 0 .12-.61l-1.92-3.32a.488.488 0 0 0-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54a.484.484 0 0 0-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58a.49.49 0 0 0-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6A3.6 3.6 0 1 1 12 8.4a3.6 3.6 0 0 1 0 7.2z',
   close: 'M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z',
   clock: 'M11.99 2A10 10 0 1 0 12 22a10 10 0 0 0-.01-20zM12 20a8 8 0 1 1 0-16 8 8 0 0 1 0 16zm.5-13H11v6l5.25 3.15.75-1.23-4.5-2.67z',
   person: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z',
@@ -99,12 +101,19 @@ const store = {
 };
 
 // ---------------------------------------------------------------- estado
+let popScroll = null; // rolagem da agenda quando o card abriu: ele só fecha se ela mudar depois disso
+let gridPad = 0; // folga (px) depois das 24h, para o card de um item do fim do dia também caber embaixo dele
 let pendingStatus = null; // { id, status, timers }: escolha de status feita, card ainda sumindo
 /** "Assinatura" do que o card mostra, para só redesenhá-lo quando algo mudou. */
-const popSig = (p) => JSON.stringify([p, state.users.length]);
+const popSig = (p) => JSON.stringify([p, state.users.length, state.role, ruleOf(p.kind), isOverdue(p)]);
 
 const state = {
   profile: null, // { uid, name, email, photo } — vem do login com Google
+  role: null, // ver ROLES em admin.js (o banco é quem garante)
+  teams: [], // { id, name, repos, members, reviewers }
+  rules: {}, // por tipo: { min, hours }
+  who: '', // filtro de quem vê tudo: 'u:<uid>' ou 't:<id da equipe>'
+  autoReviewers: '', // revisores que o site preencheu pela equipe, no diálogo
   users: [], // todas as pessoas que já entraram no site (para achar os revisores)
   view: store.get('view', 'week'),
   cursor: startOfDay(new Date()),
@@ -124,6 +133,21 @@ const state = {
 const findPR = (id) => state.prs.find((p) => p.id === id);
 const isAuthor = (p) => p.authorUid === state.profile?.uid;
 const isReviewer = (p) => (p.reviewerUids || []).includes(state.profile?.uid);
+const isAdmin = () => state.role === 'superadmin' || state.role === 'admin';
+const seesAll = () => isAdmin() || state.role === 'viewer';
+const canCreate = () => isAdmin() || state.role === 'member';
+/** Pode editar, mover e excluir: quem criou, menos com acesso somente leitura. */
+const canEdit = (p) => isAuthor(p) && state.role !== 'viewer';
+/** Itens dos outros aparecem? Só para quem vê tudo; de início, ligado apenas para somente leitura. */
+const showsOthers = () => seesAll() && (state.origin.others ?? state.role === 'viewer');
+/** Itens que contam na lateral: os meus e, se ligado, os de todo mundo. */
+const scopedPRs = () => state.prs.filter((p) => showsOthers() || isAuthor(p) || isReviewer(p));
+const ruleOf = (kind) => state.rules[kind || 'pr'] || { min: 1, hours: null };
+/** Aprovações que contam: só as de quem ainda é revisor do item. */
+const approvalsOf = (p) => (p.approvals || []).filter((a) => p.reviewerUids.includes(a.id));
+const deadlineOf = (p) => { const h = ruleOf(p.kind).hours; return h ? new Date(new Date(p.createdAt).getTime() + h * 36e5) : null; };
+const isOverdue = (p) => (p.status === 'review' || p.status === 'changes') && !!deadlineOf(p) && deadlineOf(p) < new Date();
+const lateBadge = (p) => (isOverdue(p) ? '<span class="late-badge">Atrasado</span>' : '');
 const userByUid = (uid) => state.users.find((u) => u.uid === uid);
 
 /** O banco recusou por permissão (RLS ou as regras do gatilho em supabase/schema.sql). */
@@ -201,27 +225,71 @@ async function login() {
   }
 }
 
+let blockedMsg = ''; // por que a pessoa foi desconectada, para a tela de login mostrar
+let loginSeq = 0;
+
+/** Fora da lista de acesso: sai da conta e explica na tela de login. */
+function blockAccess(user) {
+  blockedMsg = `A conta ${user.email} não tem acesso. Peça ao administrador para adicionar você.`;
+  logout();
+}
+
+/** Confere se a pessoa continua com acesso (ao voltar para a aba). */
+async function recheckAccess() {
+  const user = state.profile;
+  if (!user) return;
+  try {
+    const role = await db.myRole();
+    if (state.profile !== user) return;
+    if (!role) return blockAccess(user);
+    if (role !== state.role) { state.role = role; admin.reset(); renderAll(); }
+  } catch (err) {
+    console.warn(err); // sem conexão: tenta de novo na próxima vez
+  }
+}
+
 async function onUser(user) {
+  const seq = ++loginSeq;
   state.unsub.forEach((u) => u());
   state.unsub = [];
   closeProfileMenu();
   closePopover();
   closePrDialog();
+  closeRaw();
+  admin.reset();
   state.prs = [];
+  state.users = [];
+  state.profile = null;
+  state.role = null;
+  state.teams = [];
+  state.rules = {};
+  state.who = '';
   if (!user) {
-    state.profile = null;
     renderAll();
+    const blocked = blockedMsg;
+    blockedMsg = '';
     return showLogin(db.configured
-      ? db.loginErrorFromUrl() || ''
+      ? blocked || db.loginErrorFromUrl() || ''
       : 'O Supabase ainda não foi configurado (public/supabase-config.js).');
   }
+  let role = 'member';
+  try {
+    role = await db.myRole();
+  } catch (err) {
+    if (seq === loginSeq) failed(err); // segue como pessoa comum: quem barra de verdade é o banco
+  }
+  if (seq !== loginSeq) return; // saiu ou trocou de conta enquanto conferia
+  if (!role) return blockAccess(user);
+  state.role = role;
   state.profile = user;
   $('#loginScreen').classList.add('hidden');
   renderAll();
   db.saveProfile(user).catch(failed);
   state.unsub.push(
-    db.watchUsers((users) => { state.users = users; renderAll(); }, failed),
-    db.watchPRs(user.uid, (prs) => { state.prs = prs; renderAll(); }, failed),
+    db.watchUsers((users) => { state.users = users; renderAll(); admin.refresh(); }, failed),
+    db.watchTeams((teams) => { state.teams = teams; renderAll(); admin.refresh(); }, failed),
+    db.watchRules((rules) => { state.rules = rules; renderAll(); admin.refresh(); }, failed),
+    db.watchPRs(user.uid, (prs) => { state.prs = prs; renderAll(); admin.refresh(); }, failed),
   );
 }
 
@@ -320,9 +388,22 @@ function visiblePRs() {
   return state.prs.filter((p) =>
     state.filters[p.status] &&
     state.kinds[p.kind || 'pr'] !== false &&
-    ((state.origin.mine && isAuthor(p)) || (state.origin.toReview && isReviewer(p))) &&
+    ((state.origin.mine && isAuthor(p)) || (state.origin.toReview && isReviewer(p))
+      || (showsOthers() && !isAuthor(p) && !isReviewer(p))) &&
+    inWho(p) &&
     (!q || `${kindOf(p).create} ${p.title} ${p.repo} ${p.tags.join(' ')} ${p.reviewers.join(' ')} !${p.number}`.toLowerCase().includes(q)));
 }
+/** Filtro por pessoa ou equipe: itens que alguma delas criou ou revisa. */
+function inWho(p) {
+  if (!state.who || !showsOthers()) return true;
+  const id = state.who.slice(2);
+  const team = state.who[0] === 't' && state.teams.find((t) => t.id === id);
+  if (state.who[0] === 't' && !team) return true; // equipe excluída
+  const uids = team ? team.members : [id];
+  return uids.includes(p.authorUid) || p.reviewerUids.some((u) => uids.includes(u))
+    || (!!team && teamOwns(team, p));
+}
+const teamOwns = (t, p) => t.repos.some((r) => [p.repo, p.project].some((x) => x && x.toLowerCase() === r.toLowerCase()));
 function byDay(list) {
   const m = new Map();
   for (const p of list) {
@@ -366,12 +447,14 @@ function layoutDay(prs) {
 
 // ---------------------------------------------------------------- render
 function renderAll() {
+  $('#createBtn').classList.toggle('hidden', !!state.profile && !canCreate());
+  $('#settingsBtn').classList.toggle('hidden', !state.profile || !isAdmin());
   renderHeader();
   renderMini();
   renderCalList();
   renderStats();
   renderView();
-  const pending = state.prs.filter((p) => p.status === 'review').length;
+  const pending = state.prs.filter((p) => p.status === 'review' && (isAuthor(p) || isReviewer(p))).length;
   document.title = pending ? `(${pending}) PR Agenda` : 'PR Agenda';
   // card aberto: com uma escolha de status em andamento, não mexe (ele já está sumindo). Senão só
   // redesenha se o PR mudou, e sem mudar o card de lugar, para ele não pular embaixo do mouse.
@@ -437,21 +520,24 @@ function renderCalList() {
   const mine = state.prs.filter(isAuthor).length;
   const toReview = state.prs.filter((p) => isReviewer(p) && p.status === 'review').length;
   const item = (key, label, n, color, title) => `<li><label class="cal-item" style="--c:${color}" title="${title}">
-      <input type="checkbox" data-origin="${key}" ${state.origin[key] ? 'checked' : ''}>
+      <input type="checkbox" data-origin="${key}" ${(key === 'others' ? showsOthers() : state.origin[key]) ? 'checked' : ''}>
       <span class="cb"></span><span class="cal-label">${label}</span><span class="cal-count">${n || ''}</span>
     </label></li>`;
   $('#originList').innerHTML =
     item('mine', 'Criados por mim', mine, '#a8c7fa', `${mine} ${mine !== 1 ? 'itens' : 'item'}`) +
-    item('toReview', 'Para eu revisar', toReview, '#f28b82', `${toReview} aguardando a sua revisão`);
+    item('toReview', 'Para eu revisar', toReview, '#f28b82', `${toReview} aguardando a sua revisão`) +
+    (seesAll() ? item('others', 'De outras pessoas', state.prs.filter((p) => !isAuthor(p) && !isReviewer(p)).length, '#9aa0a6', 'Itens em que você não participa') : '');
+  renderWhoFilter();
+  const scoped = scopedPRs();
   $('#kindList').innerHTML = Object.entries(KINDS).map(([k, c]) => {
-    const n = state.prs.filter((p) => (p.kind || 'pr') === k).length;
+    const n = scoped.filter((p) => (p.kind || 'pr') === k).length;
     return `<li><label class="cal-item" style="--c:${c.color}" title="${n} ${n !== 1 ? 'itens' : 'item'}">
       <input type="checkbox" data-kind="${k}" ${state.kinds[k] ? 'checked' : ''}>
       <span class="cb"></span><span class="cal-label">${c.label}</span><span class="cal-count">${n || ''}</span>
     </label></li>`;
   }).join('');
   $('#calList').innerHTML = Object.entries(CATS).map(([k, c]) => {
-    const n = state.prs.filter((p) => p.status === k).length;
+    const n = scoped.filter((p) => p.status === k).length;
     return `<li><label class="cal-item" style="--c:${c.color}" title="${n} ${n !== 1 ? 'itens' : 'item'}">
       <input type="checkbox" data-cat="${k}" ${state.filters[k] ? 'checked' : ''}>
       <span class="cb"></span><span class="cal-label">${c.label}</span><span class="cal-count">${n || ''}</span>
@@ -459,10 +545,24 @@ function renderCalList() {
   }).join('');
 }
 
+function renderWhoFilter() {
+  const sel = $('#whoFilter');
+  sel.classList.toggle('hidden', !showsOthers());
+  const opt = (v, l) => `<option value="${esc(v)}">${esc(l)}</option>`;
+  const people = state.users.filter((u) => u.active).sort((a, b) => a.name.localeCompare(b.name));
+  const html = opt('', 'Todas as pessoas')
+    + (state.teams.length ? `<optgroup label="Equipes">${state.teams.map((t) => opt('t:' + t.id, t.name)).join('')}</optgroup>` : '')
+    + `<optgroup label="Pessoas">${people.map((u) => opt('u:' + u.uid, u.name)).join('')}</optgroup>`;
+  // só recria se mudou, para não fechar a lista aberta
+  if (sel.dataset.sig !== html) { sel.innerHTML = html; sel.dataset.sig = html; }
+  sel.value = state.who;
+  if (sel.selectedIndex < 0) { state.who = ''; sel.value = ''; }
+}
+
 function renderStats() {
   const s = startOfWeek(state.cursor);
   const e = addDays(s, 7);
-  const inWeek = state.prs.filter((p) => { const t = new Date(p.time); return t >= s && t < e; });
+  const inWeek = scopedPRs().filter((p) => { const t = new Date(p.time); return t >= s && t < e; });
   const count = (st) => inWeek.filter((p) => p.status === st).length;
   const done = count('approved') + count('merged');
   const pct = inWeek.length ? Math.round((done / inWeek.length) * 100) : 0;
@@ -493,10 +593,10 @@ function eventHtml(e) {
   const h = Math.max(((e.end - e.start) / 60) * HOUR_H - 2, 20);
   const w = 100 / e.ncols;
   const label = `${prRef(p)}${p.title}`;
-  return `<div class="ev ${p.status === 'merged' ? 'seen' : 'unseen'}${isAuthor(p) ? ' draggable' : ' to-review'}${state.popId === p.id ? ' active' : ''}" data-id="${esc(p.id)}"
+  return `<div class="ev ${p.status === 'merged' ? 'seen' : 'unseen'}${canEdit(p) ? ' draggable' : isReviewer(p) ? ' to-review' : ''}${state.popId === p.id ? ' active' : ''}" data-id="${esc(p.id)}"
     style="--c:${CATS[p.status].color};top:${top}px;height:${h}px;left:calc(${e.col * w}% + 1px);width:calc(${w}% - 5px)"
     title="${esc(((p.kind || 'pr') === 'pr' ? '' : kindOf(p).create + ': ') + tagsText(p) + label)}">
-    <div class="ev-title">${kindBadge(p)}${esc(label)}</div>
+    <div class="ev-title">${lateBadge(p)}${kindBadge(p)}${esc(label)}</div>
     <div class="ev-sub"><span class="ev-time">${fmtTime(new Date(p.time))}</span> · ${isAuthor(p) ? '' : esc(firstName(p.authorName)) + ' · '}${esc(p.repo)}${p.tags.length ? ' · ' + esc(p.tags.join(' ')) : ''}</div>
   </div>`;
 }
@@ -533,15 +633,26 @@ function renderTimeGrid(days) {
       </div>
     </div>`;
   const body = $('#tgBody');
+  setGridPad(gridPad);
   body.scrollTop = prevScroll ?? Math.max(0, (Math.min(today.getHours(), 17) - 3) * HOUR_H);
   // registrado depois do scroll programático acima, para ele não fechar o popover
-  requestAnimationFrame(() => body.addEventListener('scroll', closePopover, { passive: true }));
+  requestAnimationFrame(() => body.addEventListener('scroll', () => {
+    if (body.scrollTop === popScroll) return;
+    closePopover();
+    // a folga só sai quando não está mais à vista, para a agenda não pular
+    if (gridPad && body.isConnected && body.scrollTop + body.clientHeight <= 24 * HOUR_H) setGridPad(0);
+  }, { passive: true }));
+}
+
+function setGridPad(px) {
+  gridPad = px;
+  $('#tgBody').style.paddingBottom = px ? `${px}px` : '';
 }
 
 function chipHtml(p) {
   return `<div class="chip ${p.status === 'merged' ? 'seen' : 'unseen'}" data-id="${esc(p.id)}" style="--c:${CATS[p.status].color}" title="${esc(tagsText(p) + prRef(p) + p.title)}">
     <span class="chip-dot"></span><span class="chip-time">${fmtTime(new Date(p.time))}</span>
-    <span class="chip-title">${kindBadge(p)}${esc(prRef(p) + p.title)}</span></div>`;
+    <span class="chip-title">${lateBadge(p)}${kindBadge(p)}${esc(prRef(p) + p.title)}</span></div>`;
 }
 
 function renderMonth() {
@@ -584,7 +695,7 @@ function openPopover(id, anchor, { keepPos = false } = {}) {
   anchor.classList.add('active');
   state.popId = id;
   const d = new Date(p.time);
-  const mine = isAuthor(p);
+  const mine = canEdit(p);
   const K = kindOf(p);
   const links = p.reviewerLinks || [];
   const reviewersHtml = p.reviewers.map((r, i) => {
@@ -593,6 +704,15 @@ function openPopover(id, anchor, { keepPos = false } = {}) {
     return `<span title="${esc(u ? `${r} · ${u.email}` : r)}">${esc(reviewerName(r))}${mark}</span>`;
   }).join(', ');
   const approved = (p.status === 'approved' || p.status === 'merged') && p.approvedByName;
+  const approvedNames = p.approvals?.length > 1 ? p.approvals.map((a) => a.name).join(', ') : p.approvedByName;
+  const pending = p.status === 'review' || p.status === 'changes';
+  const min = ruleOf(p.kind).min;
+  const partial = approvalsOf(p);
+  const deadline = pending && deadlineOf(p);
+  const linked = [...new Set(p.reviewerUids)].map((uid) => userByUid(uid) || { uid, name: p.reviewers[links.indexOf(uid)] || 'Revisor' });
+  const newOnes = state.users.filter((u) => u.active && u.canReview && u.uid !== p.authorUid && !p.reviewerUids.includes(u.uid));
+  const canSwap = isAdmin() && pending && linked.length && newOnes.length;
+  const options = (l) => l.map((u) => `<option value="${esc(u.uid)}">${esc(u.name)}</option>`).join('');
   const rejected = p.status === 'rejected' && (userByUid(p.statusBy) || { name: 'um revisor' });
   const pop = $('#popover');
   pop.innerHTML = `
@@ -613,15 +733,18 @@ function openPopover(id, anchor, { keepPos = false } = {}) {
     </div>
     <div class="pop-row">${icon('repo')}<span>${esc(p.repo)}${p.number ? ` <b>!${p.number}</b>` : ''}${p.project ? ` <span class="muted">· ${esc(p.project)}</span>` : ''}</span></div>
     ${mine ? '' : `<div class="pop-row">${icon('person')}<span>Enviado por <b>${esc(p.authorName || '?')}</b></span></div>`}
-    ${p.reviewers.length ? `<div class="pop-row">${icon('person')}<span>${K.reviewers}: ${reviewersHtml}</span></div>` : ''}
+    ${p.reviewers.length ? `<div class="pop-row">${icon('person')}<span>${K.reviewers}: ${reviewersHtml}${canSwap ? ' <button class="link-btn" data-act="swap-toggle">Trocar</button>' : ''}</span></div>` : ''}
+    ${canSwap ? `<div class="swap-row hidden"><select aria-label="Quem sai">${options(linked)}</select> por <select aria-label="Quem entra">${options(newOnes)}</select><button class="btn text" data-act="swap">Trocar</button></div>` : ''}
+    ${pending && min > 1 ? `<div class="pop-row">${icon('person')}<span>${partial.length} de ${min} aprovações${partial.length ? `: ${esc(partial.map((a) => a.name).join(', '))}` : ''}</span></div>` : ''}
+    ${deadline ? `<div class="pop-row${isOverdue(p) ? ' late' : ''}">${icon('clock')}<span>${isOverdue(p) ? 'Atrasado: o prazo era' : 'Prazo:'} ${fmtWhen(deadline)}</span></div>` : ''}
     ${rejected ? `<div class="pop-row rejected-by">${icon('person')}<span>Reprovado por <b>${esc(rejected.name)}</b>${p.statusAt ? ` · ${fmtWhen(new Date(p.statusAt))}` : ''}</span></div>` : ''}
-    ${approved ? `<div class="pop-row approved-by">${icon('person')}<span>Aprovado por <b>${esc(p.approvedByName)}</b>${p.approvedAt ? ` · ${fmtWhen(new Date(p.approvedAt))}` : ''}</span></div>` : ''}
+    ${approved ? `<div class="pop-row approved-by">${icon('person')}<span>Aprovado por <b>${esc(approvedNames)}</b>${p.approvedAt ? ` · ${fmtWhen(new Date(p.approvedAt))}` : ''}</span></div>` : ''}
     ${p.url ? `<div class="pop-row">${icon('link')}${isHttp(p.url)
       ? `<a href="${esc(p.url)}" target="_blank" rel="noopener noreferrer" data-act="open" class="pop-link">${esc(p.url)}</a>`
       : `<span>${esc(p.url)}</span>`}</div>` : ''}
     ${statusActionsHtml(p)}
     <div class="pop-foot">
-      <button class="btn text" data-act="copy">Copiar mensagem</button>
+      ${K.sql && p.raw?.trim() ? '<button class="btn text" data-act="raw">Ver script completo</button>' : '<button class="btn text" data-act="copy">Copiar mensagem</button>'}
       ${isHttp(p.url) ? `<a class="btn primary" href="${esc(p.url)}" target="_blank" rel="noopener noreferrer" data-act="open">${K.open}</a>` : ''}
     </div>`;
   pop.classList.remove('hidden');
@@ -635,17 +758,38 @@ function keepPopoverInView() {
   pop.style.top = `${Math.max(8, Math.min(top, innerHeight - pop.offsetHeight - 8))}px`;
 }
 
+/**
+ * Põe o card logo abaixo do item clicado, alinhado à esquerda dele. Sem espaço embaixo, rola a agenda o
+ * necessário; se nem assim couber (visão de mês, que não rola), abre logo acima. Em telas muito baixas,
+ * usa o lado com mais espaço e o conteúdo do card rola.
+ */
 function positionPopover(anchor) {
+  const GAP = 6, M = 8;
   const pop = $('#popover');
-  const r = anchor.getBoundingClientRect();
-  const pw = pop.offsetWidth;
+  pop.style.maxHeight = '';
+  pop.scrollTop = 0;
   const ph = pop.offsetHeight;
-  let left = r.right + 8;
-  if (left + pw > innerWidth - 8) left = r.left - pw - 8;
-  if (left < 8) left = Math.max(8, Math.min(innerWidth - pw - 8, r.left));
-  const top = Math.min(r.top, innerHeight - ph - 8);
-  pop.style.left = `${left}px`;
-  pop.style.top = `${Math.max(8, top)}px`;
+  const body = $('#tgBody');
+  let r = anchor.getBoundingClientRect();
+  const missing = r.bottom + GAP + ph + M - innerHeight;
+  if (body && missing > 0) {
+    // sem esconder o próprio item atrás do cabeçalho dos dias
+    const room = r.top - body.getBoundingClientRect().top - M;
+    if (room > 0) {
+      const to = body.scrollTop + Math.ceil(Math.min(missing, room));
+      setGridPad(Math.max(gridPad, Math.ceil(to + body.clientHeight - 24 * HOUR_H)));
+      body.scrollTop = to;
+    }
+    r = anchor.getBoundingClientRect();
+  }
+  popScroll = body ? body.scrollTop : null;
+  const below = innerHeight - r.bottom - GAP - M;
+  const above = r.top - GAP - M;
+  const under = ph <= below || (ph > above && below >= above);
+  const h = Math.min(ph, under ? below : above);
+  if (h < ph) pop.style.maxHeight = `${h}px`;
+  pop.style.top = `${under ? r.bottom + GAP : r.top - GAP - h}px`;
+  pop.style.left = `${Math.max(M, Math.min(r.left, innerWidth - pop.offsetWidth - M))}px`;
 }
 
 /**
@@ -689,6 +833,7 @@ function closePopover() {
  * Espelha as regras do banco (supabase/schema.sql), que é quem garante de verdade.
  */
 function statusBlock(p, status) {
+  if (state.role === 'viewer') return 'Seu acesso é somente leitura.';
   if (isAuthor(p)) {
     if (status === p.status) return null;
     if (status === 'approved') return 'Só quem foi marcado para revisar pode aprovar.';
@@ -696,6 +841,8 @@ function statusBlock(p, status) {
     return null;
   }
   if (isReviewer(p)) {
+    if (status === 'approved' && p.status === 'review' && approvalsOf(p).length < ruleOf(p.kind).min
+      && approvalsOf(p).some((a) => a.id === state.profile.uid)) return 'Você já aprovou. Faltam outras aprovações.';
     return status === 'merged' ? 'Só quem criou marca como concluído.' : null;
   }
   return 'Você não está marcado neste item.';
@@ -705,9 +852,17 @@ function setStatus(p, status) {
   if (p.status === status) return;
   const why = statusBlock(p, status);
   if (why) return toast(why, { type: 'error' });
+  const { min } = ruleOf(p.kind);
+  const count = approvalsOf(p).filter((a) => a.id !== state.profile.uid).length + 1;
+  if (status === 'approved' && count < min) {
+    // o banco guarda a aprovação e mantém em revisão até completar o mínimo
+    changeStatus(p, status, { status: 'review', approvals: [...approvalsOf(p), { id: state.profile.uid, name: state.profile.name }] });
+    return toast(`Aprovação registrada (${count} de ${min}).`);
+  }
   const prev = p.status;
   changeStatus(p, status);
-  const undo = !statusBlock({ ...p, status }, prev);
+  // com mais de um aprovador, voltar zeraria também a aprovação dos outros
+  const undo = !(status === 'approved' && min > 1) && !statusBlock({ ...p, status }, prev);
   const hidden = state.filters[status] ? '' : ' (oculto pelo filtro)';
   toast(`${prRef(p)}${p.title.slice(0, 40)}${p.title.length > 40 ? '…' : ''}: ${CATS[status].label.toLowerCase()}${hidden}`, {
     action: undo ? 'Desfazer' : undefined,
@@ -720,23 +875,62 @@ function setStatus(p, status) {
  * momento do clique, e não meio segundo depois, quando a pessoa já está mirando o próximo PR.
  * Se o banco recusar, a recarga que vem depois da gravação desfaz a mudança local.
  */
-function changeStatus(p, status) {
-  state.prs = state.prs.map((x) => (x.id === p.id ? { ...x, status } : x));
+function changeStatus(p, status, local = { status }) {
+  state.prs = state.prs.map((x) => (x.id === p.id ? { ...x, ...local } : x));
   renderAll();
   db.setPRStatus(p, status).catch(failed);
 }
 
-async function copyMessage(p) {
+/** Admin troca um revisor direto no card. */
+async function swapReviewer(p, btn) {
+  const [from, to] = [...btn.parentElement.querySelectorAll('select')].map((s) => s.value);
+  btn.disabled = true;
   try {
-    await navigator.clipboard.writeText(formatMessage(p));
-    toast('Mensagem copiada no padrão. É só colar no Chat.');
+    const n = await db.swapReviewer(from, to, p.id);
+    if (n) toast(`Agora quem revisa é ${userByUid(to)?.name}.`);
+    else toast('Nada mudou: o item já foi decidido ou o revisor já saiu.', { type: 'error' });
+  } catch (err) {
+    failed(err);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function copyText(text, done) {
+  try {
+    await navigator.clipboard.writeText(text);
+    toast(done);
   } catch {
     toast('Não foi possível copiar para a área de transferência.', { type: 'error' });
   }
 }
+const copyMessage = (p) => copyText(formatMessage(p), 'Mensagem copiada no padrão. É só colar no Chat.');
+
+/** Uma caixa por objeto: "Tabela: dbo.Pessoa (colunas: Email)" vira tipo, nome e colunas. Linha escrita à mão entra como está. */
+function objectBoxesHtml(objects) {
+  const boxes = objects.split('\n').map((l) => l.trim()).filter(Boolean).map((line) => {
+    const [, type, name, cols] = line.match(/^([^:]{1,20}):\s+(.+?)(?:\s+\(colunas: (.+)\))?$/) || [null, 'Objeto', line];
+    return `<li><small>${esc(type)}</small><b>${esc(name)}</b>${cols ? `<span>Colunas: ${esc(cols)}</span>` : ''}</li>`;
+  });
+  return boxes.length ? `<h3>Nome do Objeto</h3><ul>${boxes.join('')}</ul>` : '';
+}
+
+// Requisição DBA: mostra o texto exatamente como foi colado. Não separa o script do resto (splitSqlScript),
+// para nenhuma linha faltar no que vai ser executado.
+function openRaw(p) {
+  $('#rawObjects').innerHTML = objectBoxesHtml(p.objects || objectsOf(p.raw)); // itens antigos não têm o campo salvo
+  $('#rawText').textContent = p.raw;
+  $('#rawModal').classList.remove('hidden');
+  $('#rawText').scrollTop = 0;
+  $('#rawCopy').focus();
+}
+function closeRaw() {
+  $('#rawModal').classList.add('hidden');
+  $('#rawText').textContent = '';
+}
 
 function deletePR(p) {
-  if (!isAuthor(p)) return toast('Só quem criou pode excluir.', { type: 'error' });
+  if (!canEdit(p)) return toast('Só quem criou pode excluir.', { type: 'error' });
   closePopover();
   db.deletePR(p).catch(failed);
   // um PR aprovado ou reprovado não pode ser recriado pelo autor (o banco não deixa), então não há como desfazer
@@ -754,7 +948,7 @@ function deletePR(p) {
 function matchUser(reviewer) {
   const key = db.nameKey(reviewerName(reviewer));
   if (!key) return '';
-  const others = state.users.filter((u) => u.uid !== state.profile.uid);
+  const others = state.users.filter((u) => u.active && u.canReview && u.uid !== state.profile.uid);
   const exact = others.filter((u) => u.nameKey === key);
   if (exact.length === 1) return exact[0].uid;
   const tokens = key.split(' ');
@@ -770,7 +964,7 @@ function usersByPrefix(key) {
   const tokens = key.split(' ').filter(Boolean);
   if (!tokens.length) return [];
   return state.users
-    .filter((u) => u.uid !== state.profile.uid)
+    .filter((u) => u.active && u.canReview && u.uid !== state.profile.uid)
     .filter((u) => { const t = (u.nameKey || '').split(' '); return tokens.every((x) => t.some((w) => w.startsWith(x))); })
     .sort((a, b) => a.name.localeCompare(b.name));
 }
@@ -833,7 +1027,7 @@ function renderReviewerMatch() {
         <span class="rm-name" title="${esc(r)}">${esc(reviewerName(r))}</span>
         <select data-rev="${i}">
           <option value="">— sem conta —</option>
-          ${others.map((u) => `<option value="${esc(u.uid)}" ${u.uid === uid ? 'selected' : ''}>${esc(u.name)} (${esc(u.email)})</option>`).join('')}
+          ${others.filter((u) => (u.active && u.canReview) || u.uid === uid).map((u) => `<option value="${esc(u.uid)}" ${u.uid === uid ? 'selected' : ''}>${esc(u.name)} (${!u.active ? 'sem acesso' : u.canReview ? esc(u.email) : 'somente leitura'})</option>`).join('')}
         </select>
       </label>`;
     }).join('')}
@@ -842,12 +1036,29 @@ function renderReviewerMatch() {
       : ''}`;
 }
 
+/**
+ * Revisores padrão num item novo: da equipe dona do repositório (ou projeto) ou, sem uma, da equipe de quem
+ * cria. Só preenche o campo vazio ou o que o próprio site tinha preenchido.
+ */
+function applyTeamReviewers() {
+  const f = $('#prForm');
+  if (state.editing || (f.reviewers.value.trim() && f.reviewers.value !== state.autoReviewers)) return;
+  const d = readPrForm();
+  const me = state.profile.uid;
+  const team = state.teams.find((t) => teamOwns(t, d)) || state.teams.find((t) => t.members.includes(me));
+  const users = (team?.reviewers || []).map(userByUid).filter((u) => u?.active && u.canReview && u.uid !== me);
+  for (const u of users) state.reviewerPick.set(u.name, u.uid);
+  f.reviewers.value = state.autoReviewers = users.map((u) => u.name).join('; ');
+}
+
 function openPrDialog(init = {}) {
   closePopover();
   closeProfileMenu();
   const f = $('#prForm');
   const existing = init.id ? findPR(init.id) : null;
-  if (existing && !isAuthor(existing)) return toast('Só quem criou pode editar.', { type: 'error' });
+  if (existing && !canEdit(existing)) return toast('Só quem criou pode editar.', { type: 'error' });
+  if (!existing && !canCreate()) return toast('Seu acesso não permite criar itens.', { type: 'error' });
+  state.autoReviewers = '';
   state.editing = existing ? existing.id : null;
   state.editKind = KINDS[init.kind] ? init.kind : 'pr';
   const K = KINDS[state.editKind];
@@ -862,6 +1073,10 @@ function openPrDialog(init = {}) {
   $('#lblRepo').closest('label').classList.toggle('hidden', !!K.sql);
   f.repo.required = !K.sql;
   f.db.value = (init.tags || []).find((t) => DIALECT_NAME[t]) || '';
+  // nome dos objetos: sai do script, mas o que a pessoa ajustar à mão não é trocado
+  $('#objField').classList.toggle('hidden', !K.sql);
+  f.objects.value = init.objects || '';
+  state.autoObjects = K.sql && existing ? objectsOf(init.raw) : '';
   $('#lblUrl').textContent = K.url;
   $('#lblReviewers').textContent = K.reviewers;
   // Requisição DBA não tem DBA responsável marcado
@@ -890,6 +1105,7 @@ function openPrDialog(init = {}) {
   $('#prDelete').classList.toggle('hidden', !existing);
   setPrError(null);
   if (init.raw && !existing) fillFromRaw();
+  applyTeamReviewers();
   renderPreview();
   renderReviewerMatch();
   $('#prModal').classList.remove('hidden');
@@ -905,6 +1121,9 @@ function setPrError(msg) {
   $('#prError').textContent = msg || '';
   $('#prError').classList.toggle('hidden', !msg);
 }
+
+/** Objetos do script colado (sem o texto em volta, quando dá para separar). */
+const objectsOf = (raw) => extractSqlObjects(splitSqlScript(raw).script || raw);
 
 /** Preenche os campos a partir da mensagem colada. */
 
@@ -922,6 +1141,9 @@ function fillFromRaw() {
     // Requisição DBA: do colado saem o banco, o link e os @revisores; "O que precisa ser feito" quem preenche é a pessoa
     const typed = p.tags.find((t) => DIALECT_NAME[t]);
     if (typed && !script) f.db.value = typed;
+    const objects = objectsOf(f.raw.value);
+    if (!f.objects.value.trim() || f.objects.value === state.autoObjects) f.objects.value = objects;
+    state.autoObjects = objects;
     f.url.value = p.url;
     f.reviewers.value = p.reviewers.join('; ');
     return;
@@ -968,6 +1190,7 @@ function readPrForm() {
     status: f.status.value,
     time: isNaN(t) ? '' : t.toISOString(),
     raw: f.raw.value,
+    objects: isSql ? f.objects.value.trim() : '',
   };
 }
 
@@ -1044,6 +1267,10 @@ function validate(d) {
   if (K.sql && !d.tags.some((t) => DIALECT_NAME[t])) return `Escolha "${K.repo}": PostgreSQL ou SQL Server.`;
   if (!d.repo) return `Preencha "${K.repo}".`;
   if (!d.time) return 'Data ou hora inválida.';
+  const { min } = ruleOf(d.kind);
+  if (!state.editing && min > 1 && new Set(d.reviewers.map(reviewerUid).filter(Boolean)).size < min) {
+    return `Este tipo de item exige pelo menos ${min} revisores com conta.`;
+  }
   const dup = isHttp(d.url) && state.prs.find((p) => p.url === d.url && (p.kind || 'pr') === d.kind && p.id !== state.editing);
   if (dup) return `Esse link já está na agenda (${fmtWhen(new Date(dup.time))}).`;
   return null;
@@ -1132,7 +1359,7 @@ function bindDrag() {
     suppressClick = true;
     setTimeout(() => { suppressClick = false; }, 0);
     const p = findPR(d.id);
-    if (!p || !isAuthor(p)) return renderAll();
+    if (!p || !canEdit(p)) return renderAll();
     const t = new Date(Number(d.col.dataset.day));
     t.setMinutes(d.min);
     const prev = p.time;
@@ -1177,6 +1404,7 @@ function bind() {
     closeCreateMenu();
     openPrDialog({ kind: b.dataset.kind });
   };
+  $('#settingsBtn').onclick = () => { closePopover(); closeProfileMenu(); closeCreateMenu(); admin.open(); };
   $('#avatar').onclick = (e) => {
     e.stopPropagation();
     if ($('#profileMenu').classList.contains('hidden')) openProfileMenu(); else closeProfileMenu();
@@ -1261,6 +1489,9 @@ function bind() {
     else if (act === 'edit') openPrDialog(p);
     else if (act === 'delete') deletePR(p);
     else if (act === 'copy') copyMessage(p);
+    else if (act === 'raw') openRaw(p);
+    else if (act === 'swap-toggle') $('#popover .swap-row').classList.toggle('hidden');
+    else if (act === 'swap') swapReviewer(p, a);
     else if (act === 'status-toggle') {
       const menu = a.nextElementSibling;
       const open = menu.classList.toggle('hidden') === false;
@@ -1279,7 +1510,8 @@ function bind() {
   // diálogo
   const pf = $('#prForm');
   pf.onsubmit = savePrDialog;
-  pf.raw.oninput = () => { fillFromRaw(); renderPreview(); renderReviewerMatch(); setPrError(null); };
+  pf.raw.oninput = () => { fillFromRaw(); applyTeamReviewers(); renderPreview(); renderReviewerMatch(); setPrError(null); };
+  pf.repo.onchange = pf.url.onchange = () => { applyTeamReviewers(); renderPreview(); renderReviewerMatch(); };
   pf.oninput = (e) => {
     if (e.target === pf.raw || e.target.dataset.rev) return;
     renderPreview();
@@ -1323,11 +1555,22 @@ function bind() {
   $('#prDelete').onclick = () => { const p = findPR(state.editing); closePrDialog(); if (p) deletePR(p); };
   $('#prModal').onclick = (e) => { if (e.target.id === 'prModal' || e.target.closest('[data-close]')) closePrDialog(); };
 
+  $('#rawModal').onclick = (e) => {
+    e.stopPropagation(); // o card continua aberto por baixo, para aprovar ou reprovar em seguida
+    if (e.target.id === 'rawModal' || e.target.closest('[data-close]')) closeRaw();
+  };
+  $('#rawCopy').onclick = () => copyText($('#rawText').textContent, 'Script copiado.');
+
+  $('#whoFilter').onchange = (e) => { state.who = e.target.value; closePopover(); renderAll(); };
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) recheckAccess(); });
+
   bindDrag();
 
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') { closePopover(); closeProfileMenu(); closeCreateMenu(); closePrDialog(); return; }
-    if (!state.profile || !$('#prModal').classList.contains('hidden')) return;
+    const rawOpen = !$('#rawModal').classList.contains('hidden');
+    if (e.key === 'Escape' && rawOpen) return closeRaw();
+    if (e.key === 'Escape') { closePopover(); closeProfileMenu(); closeCreateMenu(); closePrDialog(); admin.close(); return; }
+    if (!state.profile || !$('#prModal').classList.contains('hidden') || admin.isOpen() || rawOpen) return;
     if (e.target.closest('input, select, textarea') || e.ctrlKey || e.metaKey || e.altKey) return;
     const k = e.key.toLowerCase();
     if (k === 't') $('#todayBtn').click();
@@ -1347,6 +1590,8 @@ function bind() {
     document.querySelectorAll('.now-line').forEach((el) => { el.style.top = `${nowTop()}px`; });
   }, 60e3);
 }
+
+const admin = createAdmin({ state, $, esc, toast, failed, avatarHtml, fmtWhen, KINDS, CATS, kindOf, ruleOf, isOverdue });
 
 function start() {
   bind();

@@ -129,9 +129,83 @@ function watch(table, load, fn, onError) {
   return { stop: () => { clearTimeout(timer); sb.removeChannel(channel); }, refresh: soon };
 }
 
+/**
+ * Papel de quem está logado (ver ROLES em admin.js) ou null (fora da lista de acesso).
+ * Se o banco ainda não tem a lista (schema.sql antigo), vale como 'member'.
+ */
+export async function myRole() {
+  const { data, error } = await sb.rpc('my_role');
+  if (error?.code === 'PGRST202') return 'member';
+  if (error) throw error;
+  return data || null;
+}
+
+/** Lista de acesso (o banco só mostra para admins). */
+export async function listMembers() {
+  return check(await sb.from('members').select('email, role, added_at').order('email'))
+    .map((m) => ({ email: m.email, role: m.role, addedAt: m.added_at }));
+}
+
+/** Libera o acesso desses e-mails. Devolve só os que ainda não estavam na lista (o papel dos outros não muda). */
+export async function addMembers(emails, role = 'member') {
+  return check(await sb.from('members')
+    .upsert(emails.map((email) => ({ email, role })), { onConflict: 'email', ignoreDuplicates: true }).select('email'))
+    .map((m) => m.email);
+}
+
+/** A RLS não dá erro ao barrar um update/delete: só não mexe em nenhuma linha. */
+function some(rows) {
+  if (!rows?.length) throw Object.assign(new Error('Sem permissão'), { code: '42501' });
+  return rows;
+}
+
+export const setMemberRole = async (email, role) => some(check(await sb.from('members').update({ role }).eq('email', email).select('email')));
+
+/** Tira o acesso. Os itens e o perfil da pessoa continuam no banco. */
+export async function removeMember(email) {
+  some(check(await sb.from('members').delete().eq('email', email).select('email')));
+}
+
+/** Tabela que ainda não existe (schema.sql antigo) vale como vazia. */
+const orEmpty = (res) => (res.error?.code === 'PGRST205' ? [] : check(res));
+
+export const listTeams = async () => orEmpty(await sb.from('teams').select('*').order('name'));
+/** t.id vazio cria; recreate = desfazer exclusão, com o mesmo id. */
+export async function saveTeam({ id, name, repos, members, reviewers }, recreate = false) {
+  const row = { name, repos, members, reviewers };
+  const q = !id ? sb.from('teams').insert(row) : recreate ? sb.from('teams').insert({ id, ...row }) : sb.from('teams').update(row).eq('id', id);
+  some(check(await q.select('id')));
+}
+export const removeTeam = async (id) => some(check(await sb.from('teams').delete().eq('id', id).select('id')));
+
+/** { pr: { min, hours }, … }: mínimo de aprovadores e prazo por tipo. */
+export const listRules = async () => Object.fromEntries(orEmpty(await sb.from('approval_rules').select('*'))
+  .map((r) => [r.kind, { min: r.min_approvals, hours: r.deadline_hours }]));
+export const saveRule = async (kind, { min, hours }) =>
+  some(check(await sb.from('approval_rules').update({ min_approvals: min, deadline_hours: hours }).eq('kind', kind).select('kind')));
+
+export const watchTeams = (fn, onError) => watch('teams', listTeams, fn, onError).stop;
+export const watchRules = (fn, onError) => watch('approval_rules', listRules, fn, onError).stop;
+
+/** Histórico, do mais novo para o mais antigo; before = id a partir do qual continuar. */
+export async function listAudit(before, limit) {
+  let q = sb.from('audit_log').select('*').order('id', { ascending: false }).limit(limit);
+  if (before) q = q.lt('id', before);
+  return check(await q).map((r) => ({ id: r.id, at: r.at, actor: r.actor_name, action: r.action, target: r.target, detail: r.detail || {} }));
+}
+
+/** Troca um revisor por outro nos itens pendentes (ou só no item prId). Devolve quantos itens mudaram. */
+export async function swapReviewer(from, to, prId = null) {
+  try {
+    return check(await sb.rpc('swap_reviewer', { p_from: from, p_to: to, p_pr: prId }));
+  } finally {
+    refreshPRs();
+  }
+}
+
 export function watchUsers(fn, onError) {
-  const load = async () => check(await sb.from('profiles').select('id, name, email, name_key, photo'))
-    .map((u) => ({ uid: u.id, name: u.name, email: u.email, nameKey: u.name_key, photo: u.photo }));
+  const load = async () => check(await sb.from('profiles').select('*'))
+    .map((u) => ({ uid: u.id, name: u.name, email: u.email, nameKey: u.name_key, photo: u.photo, active: u.active !== false, canReview: u.can_review !== false, seenAt: u.updated_at }));
   return watch('profiles', load, fn, onError).stop;
 }
 
@@ -156,8 +230,10 @@ const toPR = (r) => ({
   approvedBy: r.approved_by,
   approvedByName: r.approved_by_name,
   approvedAt: r.approved_at,
+  approvals: r.approvals || [], // [{ id, name, at }]
   time: r.sent_at,
   raw: r.raw,
+  objects: r.objects || '', // Requisição DBA: tabelas, colunas, procedures… do script
   createdAt: r.created_at,
 });
 
@@ -176,13 +252,23 @@ const fromPR = (p) => ({
   status: p.status,
   sent_at: p.time,
   raw: p.raw || '',
+  ...(p.kind === 'dba' ? { objects: p.objects || '' } : {}),
 });
 
 let refreshPRs = () => {};
 
-/** PRs que a pessoa pode ver: o banco (RLS) só devolve os que ela subiu e os em que foi marcada. */
+/** PRs que a pessoa pode ver: o banco (RLS) só devolve os que ela subiu e os em que foi marcada, ou todos para admins e leitores. */
 export function watchPRs(_uid, fn, onError) {
-  const load = async () => check(await sb.from('prs').select('*').order('sent_at')).map(toPR);
+  // em páginas: a API devolve no máximo 1000 linhas por vez, e admins veem os itens de todo mundo
+  const PAGE = 1000;
+  const load = async () => {
+    const all = [];
+    for (;;) {
+      const rows = check(await sb.from('prs').select('*').order('sent_at').order('id').range(all.length, all.length + PAGE - 1));
+      all.push(...rows);
+      if (rows.length < PAGE) return all.map(toPR);
+    }
+  };
   const w = watch('prs', load, fn, onError);
   refreshPRs = w.refresh;
   return () => { refreshPRs = () => {}; w.stop(); };

@@ -12,6 +12,38 @@ Publicado na Vercel: https://checklistpr.xyz (domínio da Hostinger; `www` redir
   veem o PR junto com o autor, e **só eles podem aprová-lo ou reprová-lo**. O autor nunca aprova nem
   reprova o próprio PR.
 
+## Quem pode entrar
+
+Só entra quem está na lista de acesso (tabela `members`), cada pessoa com um papel:
+
+| Papel | Vê | Pode |
+|---|---|---|
+| **Super admin** | tudo | tudo do admin, e mexer em admins |
+| **Admin** | tudo | criar, revisar, administrar e trocar revisores |
+| **Membro** | os seus e os que revisa | criar e revisar |
+| **Revisor** | os seus e os que revisa | só revisar |
+| **Somente leitura** | tudo | nada |
+
+O e-mail do super admin fica em `supabase/schema.sql` e não pode ser removido pelo site. Na primeira vez que
+o arquivo roda, todos que já usavam o site entram na lista como membros. Ser admin não permite aprovar nem
+editar itens dos outros: para aprovar, é preciso ser revisor do item.
+
+## Configurações
+
+Na engrenagem no topo, ao lado da foto (só aparece para super admin e admins):
+
+- **Usuários:** adicionar (um ou vários e-mails; o site não envia convite), trocar o papel e remover. Os itens de
+  quem sai continuam no banco. **Transferir revisões pendentes** passa tudo de uma pessoa para outra.
+- **Equipes:** repositórios, membros e revisores padrão, que entram sozinhos ao criar um item.
+- **Regras:** por tipo, mínimo de aprovadores (o item só fica aprovado quando completar) e prazo em horas
+  (depois dele, aparece como "Atrasado").
+- **Relatórios:** por tipo e por pessoa, com tempo médio até aprovar, taxa de reprovação e exportação em CSV.
+- **Histórico:** quem criou, editou, aprovou, reprovou, excluiu ou mudou acessos, equipes e regras. É gravado
+  pelo banco e não pode ser alterado pelo site.
+
+Na lateral, **De outras pessoas** mostra os itens de todo mundo, com filtro por equipe ou pessoa. No card de um
+item pendente, **Trocar** substitui um revisor.
+
 ## Permissões
 
 | | Autor | Revisor marcado |
@@ -86,7 +118,7 @@ O botão **Criar** abre um menu com três tipos. Todos seguem a mesma regra de a
 |---|---|---|
 | **Pull Request** | repositório, título, link do PR, revisores | obrigatório |
 | **Release PRD** | sistema, link, aprovadores (sem título: o item usa o nome do sistema) | opcional |
-| **Requisição DBA** | script SQL, banco (PostgreSQL / SQL Server), o que precisa ser feito (opcional), link, revisores | opcional |
+| **Requisição DBA** | script SQL, banco (PostgreSQL / SQL Server), nome do objeto, o que precisa ser feito (opcional), link, revisores | opcional |
 
 **Links opcionais (Release PRD e Requisição DBA):** o campo pode ficar vazio ou ter qualquer texto.
 
@@ -101,7 +133,12 @@ O Pull Request continua exigindo um link `http(s)://` válido.
 foi escrito (comandos em minúsculas = PostgreSQL, em MAIÚSCULAS = SQL Server; no empate, marcas como
 `[dbo]`, `GO`, `::` e `ilike` decidem) e dá para trocar na lista. O banco vira a etiqueta `[POSTGRES]` ou
 `[SQL SERVER]`. Se "O que precisa ser feito" ficar vazio, o item aparece como "Script PostgreSQL" ou
-"Script SQL Server".
+"Script SQL Server". No card, **Ver script completo** abre o texto
+exatamente como foi colado, com **Copiar tudo**, para quem criou e para os revisores.
+
+O campo **Nome do Objeto** (o mesmo do formulário do Asana) se preenche com o que o script cria, altera, apaga,
+grava ou executa, um por linha: `Tabela: dbo.Pessoa (colunas: Email)`. Dá para corrigir à mão.
+Em **Ver script completo**, cada objeto aparece em uma caixa, acima do script.
 
 A lateral tem um filtro **Tipo** para mostrar ou esconder cada um. Atalho: **C** abre "Pull Request".
 
@@ -154,12 +191,13 @@ public/                 site (HTML/CSS/JS puro, sem build)
   styles.css            estilos
   app.js                tela de login (One Tap), agenda, diálogo de criação, status
   parse.js              leitura da mensagem do Chat, do script SQL e montagem do padrão
+  admin.js              painel Configurações
   db.js                 login com Google e leitura/gravação no Supabase
   supabase-config.js    URL e chave pública do Supabase e Client ID do Google
 api/
   keepalive.js          ping diário para o Supabase não pausar
 supabase/
-  schema.sql            tabelas e permissões (quem vê, edita e aprova)
+  schema.sql            tabelas, lista de acesso e permissões (quem entra, vê, edita e aprova)
 server.js               servidor estático para rodar localmente
 vercel.json             deploy na Vercel e agendamento do ping diário
 ```
