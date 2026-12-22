@@ -225,6 +225,7 @@ const toPR = (r) => ({
   reviewerLinks: (r.reviewer_links || []).map((x) => x || ''),
   reviewerUids: r.reviewer_ids || [],
   status: r.status,
+  changesNote: r.changes_note || '', // o que foi pedido em "Solicitar ajustes"
   statusAt: r.status_at,
   statusBy: r.status_by,
   approvedBy: r.approved_by,
@@ -256,19 +257,46 @@ const fromPR = (p) => ({
 });
 
 let refreshPRs = () => {};
+let refreshReactions = () => {};
+
+/** Todas as linhas, em páginas: a API devolve no máximo 1000 por vez, e admins veem os itens de todo mundo. */
+async function allRows(query) {
+  const PAGE = 1000;
+  const all = [];
+  for (;;) {
+    const rows = check(await query().range(all.length, all.length + PAGE - 1));
+    all.push(...rows);
+    if (rows.length < PAGE) return all;
+  }
+}
+
+/** Reações por item: Map(id do item -> [{ uid, emoji }]). */
+export function watchReactions(fn, onError) {
+  const load = async () => {
+    const map = new Map();
+    const rows = await allRows(() => sb.from('pr_reactions').select('pr_id, user_id, emoji').order('created_at').order('pr_id').order('user_id').order('emoji'));
+    for (const r of rows) map.set(r.pr_id, [...(map.get(r.pr_id) || []), { uid: r.user_id, emoji: r.emoji }]);
+    return map;
+  };
+  const w = watch('pr_reactions', load, fn, onError);
+  refreshReactions = w.refresh;
+  return () => { refreshReactions = () => {}; w.stop(); };
+}
+
+/** Põe (on) ou tira a reação da própria pessoa. */
+export async function setReaction(prId, uid, emoji, on) {
+  try {
+    const { error } = on ? await sb.from('pr_reactions').insert({ pr_id: prId, emoji })
+      : await sb.from('pr_reactions').delete().match({ pr_id: prId, user_id: uid, emoji });
+    if (error && error.code !== '23505') throw error; // 23505 = já tinha reagido (outra aba)
+  } finally {
+    refreshReactions();
+  }
+}
 
 /** PRs que a pessoa pode ver: o banco (RLS) só devolve os que ela subiu e os em que foi marcada, ou todos para admins e leitores. */
 export function watchPRs(_uid, fn, onError) {
-  // em páginas: a API devolve no máximo 1000 linhas por vez, e admins veem os itens de todo mundo
-  const PAGE = 1000;
-  const load = async () => {
-    const all = [];
-    for (;;) {
-      const rows = check(await sb.from('prs').select('*').order('sent_at').order('id').range(all.length, all.length + PAGE - 1));
-      all.push(...rows);
-      if (rows.length < PAGE) return all.map(toPR);
-    }
-  };
+  const load = async () => (await allRows(() => sb.from('prs').select('*').order('sent_at').order('id'))).map(toPR);
   const w = watch('prs', load, fn, onError);
   refreshPRs = w.refresh;
   return () => { refreshPRs = () => {}; w.stop(); };
@@ -288,9 +316,9 @@ async function write(q) {
 }
 
 export const newPrId = () => crypto.randomUUID();
-export const insertPR = (p) => write(sb.from('prs').insert({ id: p.id, ...fromPR(p) }));
+export const insertPR = (p) => write(sb.from('prs').insert({ id: p.id, ...fromPR(p), ...(p.changesNote ? { changes_note: p.changesNote } : {}) }));
 export const updatePR = (p) => write(sb.from('prs').update(fromPR(p)).eq('id', p.id));
 export const deletePR = (p) => write(sb.from('prs').delete().eq('id', p.id));
 
-/** Muda só o status. Ao aprovar, o banco grava quem aprovou e quando. */
-export const setPRStatus = (p, status) => write(sb.from('prs').update({ status }).eq('id', p.id));
+/** Muda só o status (com o texto do que ajustar, em "changes"). Ao aprovar, o banco grava quem aprovou e quando. */
+export const setPRStatus = (p, status, note = '') => write(sb.from('prs').update({ status, ...(status === 'changes' ? { changes_note: note } : {}) }).eq('id', p.id));

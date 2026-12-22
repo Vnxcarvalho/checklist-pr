@@ -595,6 +595,25 @@ img.avatar { object-fit: cover; padding: 0; }
 }
 .pop-kind { font-size: 12px; font-weight: 500; color: var(--k); margin-bottom: 2px; }
 
+/* ---------- Ajustes solicitados e reações ---------- */
+#changesItem { margin: 0 0 14px; overflow-wrap: anywhere; }
+#changesForm textarea { display: block; width: 100%; padding: 10px 12px; resize: vertical; border: 1px solid var(--line); border-radius: 8px; outline: 0; background: var(--panel); color: var(--text); font: inherit; font-size: 14px; line-height: 1.5; }
+#changesForm textarea:focus { border-color: var(--accent); }
+.pop-changes { align-items: flex-start; }
+.pop-changes > div { min-width: 0; }
+.pop-changes b { font-weight: 500; }
+.pop-changes p { margin: 2px 0 0; max-height: 140px; overflow-y: auto; white-space: pre-line; overflow-wrap: anywhere; }
+.react-row { display: flex; align-items: center; gap: 6px; padding: 6px 20px 0 54px; }
+.react-chip { height: 28px; padding: 0 10px; border: 1px solid var(--line); border-radius: 14px; background: none; color: var(--text); font: inherit; font-size: 13px; cursor: pointer; }
+.react-chip:hover:not(:disabled) { background: var(--hover); }
+.react-chip:disabled { cursor: default; }
+.react-chip.on { border-color: var(--accent); background: var(--range); }
+.react-add { position: relative; }
+.react-add > .icon-btn { color: var(--muted); }
+.react-menu { position: absolute; left: calc(100% + 4px); top: 50%; transform: translateY(-50%); z-index: 6; display: flex; gap: 2px; padding: 4px; border-radius: 22px; background: var(--surface-hi); box-shadow: var(--shadow-menu); }
+.react-menu button { width: 36px; height: 36px; border: 0; border-radius: 50%; background: none; font-size: 20px; line-height: 1; cursor: pointer; transition: transform .12s; }
+.react-menu button:hover { background: var(--hover); transform: scale(1.15); }
+
 /* ---------- Requisição DBA: objetos e script completo ---------- */
 #objField textarea { display: block; width: 100%; min-height: 64px; padding: 10px 12px; resize: vertical; border: 1px solid var(--line); border-radius: 8px; outline: 0; background: var(--panel); color: var(--text); font: 13px/1.5 ui-monospace, Consolas, monospace; }
 #objField textarea:focus { border-color: var(--accent); }

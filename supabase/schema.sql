@@ -192,6 +192,9 @@ create table if not exists public.prs (
 -- quem já aprovou, quando o tipo exige mais de um aprovador: [{ id, name, at }]
 alter table public.prs add column if not exists approvals jsonb not null default '[]';
 
+-- o que foi pedido em "Solicitar ajustes"
+alter table public.prs add column if not exists changes_note text not null default '' check (char_length(changes_note) <= 2000);
+
 -- Requisição DBA: nome dos objetos do script (tabelas, colunas, procedures, views, functions…)
 alter table public.prs add column if not exists objects text not null default '';
 
@@ -284,7 +287,7 @@ declare
   my_role text := public.my_role();
   min_ok  integer;
   who     text[] := array['reviewers', 'reviewer_links', 'reviewer_ids'];
-  decided text[] := array['status', 'status_at', 'status_by', 'approved_by', 'approved_by_name', 'approved_at', 'approvals'];
+  decided text[] := array['status', 'status_at', 'status_by', 'approved_by', 'approved_by_name', 'approved_at', 'approvals', 'changes_note'];
 begin
   -- sem usuário (SQL Editor / service role): manutenção, sem regras
   if me is null then
@@ -378,6 +381,11 @@ begin
     raise exception 'Você não está marcado neste item.' using errcode = '42501';
   end if;
 
+  -- o texto dos ajustes só muda no momento em que alguém solicita ajustes
+  if new.status <> 'changes' or old.status = 'changes' then
+    new.changes_note := old.changes_note;
+  end if;
+
   if new.status is distinct from old.status then
     new.status_at := now();
     new.status_by := me;
@@ -393,6 +401,30 @@ drop trigger if exists prs_guard on public.prs;
 create trigger prs_guard
   before insert or update on public.prs
   for each row execute function public.prs_guard();
+
+-- ------------------------------------------------------------------ reações
+-- Quem vê o item vê as reações (o "exists" passa pela RLS de prs). Cada um só põe e tira as próprias; viewer só vê.
+create table if not exists public.pr_reactions (
+  pr_id      uuid not null references public.prs on delete cascade,
+  user_id    uuid not null default auth.uid() references auth.users on delete cascade,
+  emoji      text not null check (emoji in ('👍', '🍅')),
+  created_at timestamptz not null default now(),
+  primary key (pr_id, user_id, emoji)
+);
+alter table public.pr_reactions enable row level security;
+revoke all on public.pr_reactions from anon, authenticated;
+grant select, delete, insert (pr_id, emoji) on public.pr_reactions to authenticated;
+
+drop policy if exists "reações: quem vê o item vê" on public.pr_reactions;
+create policy "reações: quem vê o item vê" on public.pr_reactions
+  for select to authenticated using (exists (select 1 from public.prs p where p.id = pr_id));
+drop policy if exists "reações: cada um põe a sua" on public.pr_reactions;
+create policy "reações: cada um põe a sua" on public.pr_reactions
+  for insert to authenticated
+  with check (user_id = (select auth.uid()) and (select public.my_role()) <> 'viewer' and exists (select 1 from public.prs p where p.id = pr_id));
+drop policy if exists "reações: cada um tira a sua" on public.pr_reactions;
+create policy "reações: cada um tira a sua" on public.pr_reactions
+  for delete to authenticated using (user_id = (select auth.uid()) and (select public.my_role()) <> 'viewer');
 
 -- ------------------------------------------------------------------ trocar revisor (admins)
 -- Troca p_from por p_to nos itens ainda sem decisão (ou só no item p_pr). Pula os itens criados por p_to, que
@@ -477,6 +509,9 @@ begin
     elsif n -> 'status' is distinct from o -> 'status' then
       act := 'pr_status';
       det := det || jsonb_build_object('from', o ->> 'status', 'to', n ->> 'status');
+      if n ->> 'status' = 'changes' and n ->> 'changes_note' <> '' then
+        det := det || jsonb_build_object('note', n ->> 'changes_note');
+      end if;
     elsif jsonb_array_length(n -> 'approvals') > jsonb_array_length(o -> 'approvals') then act := 'pr_approval';
     elsif n -> 'reviewers' is distinct from o -> 'reviewers' or n -> 'reviewer_ids' is distinct from o -> 'reviewer_ids' then
       act := 'pr_reviewers';
@@ -526,5 +561,8 @@ begin
   end if;
   if not exists (select 1 from pg_publication_tables where pubname = 'supabase_realtime' and tablename = 'approval_rules') then
     alter publication supabase_realtime add table public.approval_rules;
+  end if;
+  if not exists (select 1 from pg_publication_tables where pubname = 'supabase_realtime' and tablename = 'pr_reactions') then
+    alter publication supabase_realtime add table public.pr_reactions;
   end if;
 end $$;

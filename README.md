@@ -179,6 +179,12 @@ Solicitar ajustes, Voltar para revisão e Concluir. O que você não pode usar f
 fecha sozinho. No mesmo card dá para **copiar a mensagem no padrão** (para mandar de novo no Chat), editar,
 excluir e abrir o PR.
 
+**Solicitar ajustes** abre uma janela para escrever o que precisa mudar (opcional). O texto aparece no card enquanto o
+item não é decidido, e fica no Histórico.
+
+**Reações:** a carinha no card abre 👍 e 🍅. Quem vê o item pode reagir (menos o papel Somente leitura); clicar de novo
+tira a reação, e passar o mouse mostra quem reagiu.
+
 ## Atalhos
 
 `T` hoje · `J`/`K` próximo/anterior · `D`/`W`/`M` dia/semana/mês · `/` pesquisar · `Esc` fechar

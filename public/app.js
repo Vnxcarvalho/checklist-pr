@@ -48,6 +48,8 @@ const ICONS = {
   chevD: 'M7.41 8.59 12 13.17l4.59-4.58L18 10l-6 6-6-6z',
   search: 'M15.5 14h-.79l-.28-.27A6.47 6.47 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z',
   gear: 'M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58a.49.49 0 0 0 .12-.61l-1.92-3.32a.488.488 0 0 0-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54a.484.484 0 0 0-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58a.49.49 0 0 0-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6A3.6 3.6 0 1 1 12 8.4a3.6 3.6 0 0 1 0 7.2z',
+  chat: 'M20 2H4a2 2 0 0 0-2 2v18l4-4h14a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2zm0 14H5.17L4 17.17V4h16v12zM6 12h12v2H6zm0-3h12v2H6zm0-3h12v2H6z',
+  smile: 'M11.99 2A10 10 0 1 0 12 22a10 10 0 0 0-.01-20zM12 20a8 8 0 1 1 0-16 8 8 0 0 1 0 16zm3.5-9a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3zm-7 0a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3zm3.5 6.5a5.5 5.5 0 0 0 5.11-3.5H6.89A5.5 5.5 0 0 0 12 17.5z',
   close: 'M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z',
   clock: 'M11.99 2A10 10 0 1 0 12 22a10 10 0 0 0-.01-20zM12 20a8 8 0 1 1 0-16 8 8 0 0 1 0 16zm.5-13H11v6l5.25 3.15.75-1.23-4.5-2.67z',
   person: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z',
@@ -105,7 +107,7 @@ let popScroll = null; // rolagem da agenda quando o card abriu: ele só fecha se
 let gridPad = 0; // folga (px) depois das 24h, para o card de um item do fim do dia também caber embaixo dele
 let pendingStatus = null; // { id, status, timers }: escolha de status feita, card ainda sumindo
 /** "Assinatura" do que o card mostra, para só redesenhá-lo quando algo mudou. */
-const popSig = (p) => JSON.stringify([p, state.users.length, state.role, ruleOf(p.kind), isOverdue(p)]);
+const popSig = (p) => JSON.stringify([p, state.users.length, state.role, ruleOf(p.kind), isOverdue(p), state.reactions.get(p.id)]);
 
 const state = {
   profile: null, // { uid, name, email, photo } — vem do login com Google
@@ -119,6 +121,7 @@ const state = {
   cursor: startOfDay(new Date()),
   miniCursor: firstOfMonth(new Date()),
   prs: [],
+  reactions: new Map(), // id do item -> [{ uid, emoji }]
   filters: { review: true, changes: true, approved: true, rejected: true, merged: true, ...store.get('filters', {}) },
   origin: { mine: true, toReview: true, ...store.get('origin', {}) },
   kinds: { pr: true, release: true, dba: true, ...store.get('kinds', {}) },
@@ -256,8 +259,10 @@ async function onUser(user) {
   closePopover();
   closePrDialog();
   closeRaw();
+  closeChanges();
   admin.reset();
   state.prs = [];
+  state.reactions = new Map();
   state.users = [];
   state.profile = null;
   state.role = null;
@@ -289,6 +294,7 @@ async function onUser(user) {
     db.watchUsers((users) => { state.users = users; renderAll(); admin.refresh(); }, failed),
     db.watchTeams((teams) => { state.teams = teams; renderAll(); admin.refresh(); }, failed),
     db.watchRules((rules) => { state.rules = rules; renderAll(); admin.refresh(); }, failed),
+    db.watchReactions((map) => { state.reactions = map; renderAll(); }, failed),
     db.watchPRs(user.uid, (prs) => { state.prs = prs; renderAll(); admin.refresh(); }, failed),
   );
 }
@@ -597,7 +603,7 @@ function eventHtml(e) {
     style="--c:${CATS[p.status].color};top:${top}px;height:${h}px;left:calc(${e.col * w}% + 1px);width:calc(${w}% - 5px)"
     title="${esc(((p.kind || 'pr') === 'pr' ? '' : kindOf(p).create + ': ') + tagsText(p) + label)}">
     <div class="ev-title">${lateBadge(p)}${kindBadge(p)}${esc(label)}</div>
-    <div class="ev-sub"><span class="ev-time">${fmtTime(new Date(p.time))}</span> · ${isAuthor(p) ? '' : esc(firstName(p.authorName)) + ' · '}${esc(p.repo)}${p.tags.length ? ' · ' + esc(p.tags.join(' ')) : ''}</div>
+    <div class="ev-sub"><span class="ev-time">${fmtTime(new Date(p.time))}</span>${reactionsOf(p).map((r) => ` ${r.emoji}${r.uids.length}`).join('')} · ${isAuthor(p) ? '' : esc(firstName(p.authorName)) + ' · '}${esc(p.repo)}${p.tags.length ? ' · ' + esc(p.tags.join(' ')) : ''}</div>
   </div>`;
 }
 
@@ -739,9 +745,11 @@ function openPopover(id, anchor, { keepPos = false } = {}) {
     ${deadline ? `<div class="pop-row${isOverdue(p) ? ' late' : ''}">${icon('clock')}<span>${isOverdue(p) ? 'Atrasado: o prazo era' : 'Prazo:'} ${fmtWhen(deadline)}</span></div>` : ''}
     ${rejected ? `<div class="pop-row rejected-by">${icon('person')}<span>Reprovado por <b>${esc(rejected.name)}</b>${p.statusAt ? ` · ${fmtWhen(new Date(p.statusAt))}` : ''}</span></div>` : ''}
     ${approved ? `<div class="pop-row approved-by">${icon('person')}<span>Aprovado por <b>${esc(approvedNames)}</b>${p.approvedAt ? ` · ${fmtWhen(new Date(p.approvedAt))}` : ''}</span></div>` : ''}
+    ${p.changesNote && pending ? `<div class="pop-row pop-changes">${icon('chat')}<div><b>${p.status === 'changes' ? `Ajustes solicitados${userByUid(p.statusBy) ? ` por ${esc(userByUid(p.statusBy).name)}` : ''}` : 'Últimos ajustes solicitados'}</b><p>${esc(p.changesNote)}</p></div></div>` : ''}
     ${p.url ? `<div class="pop-row">${icon('link')}${isHttp(p.url)
       ? `<a href="${esc(p.url)}" target="_blank" rel="noopener noreferrer" data-act="open" class="pop-link">${esc(p.url)}</a>`
       : `<span>${esc(p.url)}</span>`}</div>` : ''}
+    ${reactionsHtml(p)}
     ${statusActionsHtml(p)}
     <div class="pop-foot">
       ${K.sql && p.raw?.trim() ? '<button class="btn text" data-act="raw">Ver script completo</button>' : '<button class="btn text" data-act="copy">Copiar mensagem</button>'}
@@ -848,7 +856,7 @@ function statusBlock(p, status) {
   return 'Você não está marcado neste item.';
 }
 
-function setStatus(p, status) {
+function setStatus(p, status, note = '') {
   if (p.status === status) return;
   const why = statusBlock(p, status);
   if (why) return toast(why, { type: 'error' });
@@ -860,13 +868,14 @@ function setStatus(p, status) {
     return toast(`Aprovação registrada (${count} de ${min}).`);
   }
   const prev = p.status;
-  changeStatus(p, status);
+  const prevNote = p.changesNote;
+  changeStatus(p, status, undefined, note);
   // com mais de um aprovador, voltar zeraria também a aprovação dos outros
   const undo = !(status === 'approved' && min > 1) && !statusBlock({ ...p, status }, prev);
   const hidden = state.filters[status] ? '' : ' (oculto pelo filtro)';
   toast(`${prRef(p)}${p.title.slice(0, 40)}${p.title.length > 40 ? '…' : ''}: ${CATS[status].label.toLowerCase()}${hidden}`, {
     action: undo ? 'Desfazer' : undefined,
-    onAction: () => { const cur = findPR(p.id); if (cur) changeStatus(cur, prev); },
+    onAction: () => { const cur = findPR(p.id); if (cur) changeStatus(cur, prev, undefined, prevNote); },
   });
 }
 
@@ -874,11 +883,73 @@ function setStatus(p, status) {
  * Grava o status e já mostra na agenda, sem esperar a volta do banco. Assim a agenda se rearruma no
  * momento do clique, e não meio segundo depois, quando a pessoa já está mirando o próximo PR.
  * Se o banco recusar, a recarga que vem depois da gravação desfaz a mudança local.
+ * note = quais ajustes foram pedidos (só vale para o status "changes").
  */
-function changeStatus(p, status, local = { status }) {
+function changeStatus(p, status, local = { status, statusBy: state.profile.uid, statusAt: new Date().toISOString() }, note = '') {
+  if (status === 'changes') local = { ...local, changesNote: note };
   state.prs = state.prs.map((x) => (x.id === p.id ? { ...x, ...local } : x));
   renderAll();
-  db.setPRStatus(p, status).catch(failed);
+  db.setPRStatus(p, status, note).catch(failed);
+}
+
+// "Solicitar ajustes": janela para escrever o que precisa mudar
+let changesFor = null; // id do item
+function openChanges(p) {
+  changesFor = p.id;
+  $('#changesItem').textContent = prRef(p) + p.title;
+  $('#changesForm').reset();
+  $('#changesModal').classList.remove('hidden');
+  $('#changesForm').note.focus();
+}
+function closeChanges() {
+  changesFor = null;
+  $('#changesModal').classList.add('hidden');
+}
+function sendChanges() {
+  const p = findPR(changesFor);
+  const note = $('#changesForm').note.value.trim();
+  if (p?.status === 'changes') return toast('Outra pessoa já solicitou ajustes neste item.', { type: 'error' });
+  closeChanges();
+  closePopover();
+  if (p) setStatus(p, 'changes', note);
+  else toast('Este item não está mais na agenda.', { type: 'error' });
+}
+
+// ---------------------------------------------------------------- reações (como no Google Chat)
+const EMOJIS = { '👍': 'Joinha', '🍅': 'Tomate' };
+
+/** Reações do item, por emoji: [{ emoji, uids }], só os que alguém usou. */
+function reactionsOf(p) {
+  const list = state.reactions.get(p.id) || [];
+  return Object.keys(EMOJIS).map((emoji) => ({ emoji, uids: list.filter((r) => r.emoji === emoji).map((r) => r.uid) }))
+    .filter((r) => r.uids.length);
+}
+
+/** Linha do card: contador de cada emoji e a carinha que abre as opções. */
+function reactionsHtml(p) {
+  const me = state.profile.uid;
+  const canReact = state.role !== 'viewer';
+  const chips = reactionsOf(p).map(({ emoji, uids }) => {
+    const mine = uids.includes(me);
+    const names = uids.map((u) => (u === me ? 'Você' : userByUid(u)?.name || 'Alguém')).join(', ');
+    return `<button class="react-chip${mine ? ' on' : ''}" data-act="react" data-emoji="${emoji}" aria-pressed="${mine}" title="${esc(names)}" aria-label="${EMOJIS[emoji]}: ${uids.length} (${esc(names)})" ${canReact ? '' : 'disabled'}>${emoji} <span>${uids.length}</span></button>`;
+  }).join('');
+  if (!chips && !canReact) return '';
+  return `<div class="react-row">${chips}${canReact ? `<div class="react-add">
+      <button class="icon-btn sm" data-act="react-toggle" title="Reagir" aria-label="Reagir" aria-expanded="false">${icon('smile')}</button>
+      <div class="react-menu hidden" role="group" aria-label="Reações">${Object.entries(EMOJIS).map(([e, l]) => `<button data-act="react" data-emoji="${e}" title="${l}" aria-label="${l}">${e}</button>`).join('')}</div>
+    </div>` : ''}</div>`;
+}
+
+/** Põe a reação, ou tira se a pessoa já reagiu com esse emoji. Aparece na hora, sem esperar o banco. */
+function toggleReaction(p, emoji) {
+  const me = state.profile.uid;
+  const list = state.reactions.get(p.id) || [];
+  const mine = (r) => r.uid === me && r.emoji === emoji;
+  const on = !list.some(mine);
+  state.reactions = new Map(state.reactions).set(p.id, on ? [...list, { uid: me, emoji }] : list.filter((r) => !mine(r)));
+  renderAll();
+  db.setReaction(p.id, me, emoji, on).catch(failed);
 }
 
 /** Admin troca um revisor direto no card. */
@@ -1497,7 +1568,10 @@ function bind() {
       const open = menu.classList.toggle('hidden') === false;
       a.setAttribute('aria-expanded', String(open));
       if (open) placeStatusMenu(menu, a.parentElement);
-    } else if (act === 'status') pickStatus(p, a);
+    } else if (act === 'react-toggle') a.setAttribute('aria-expanded', String(!a.nextElementSibling.classList.toggle('hidden')));
+    else if (act === 'react') toggleReaction(p, a.dataset.emoji);
+    else if (act === 'status' && a.dataset.status === 'changes') openChanges(p);
+    else if (act === 'status') pickStatus(p, a);
   };
 
   document.addEventListener('click', (e) => {
@@ -1555,6 +1629,12 @@ function bind() {
   $('#prDelete').onclick = () => { const p = findPR(state.editing); closePrDialog(); if (p) deletePR(p); };
   $('#prModal').onclick = (e) => { if (e.target.id === 'prModal' || e.target.closest('[data-close]')) closePrDialog(); };
 
+  $('#changesModal').onclick = (e) => {
+    e.stopPropagation();
+    if (e.target.closest('[data-close]')) closeChanges(); // clicar fora não fecha, para não perder o texto
+  };
+  $('#changesForm').onsubmit = (e) => { e.preventDefault(); sendChanges(); };
+  $('#changesForm').note.onkeydown = (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); sendChanges(); } };
   $('#rawModal').onclick = (e) => {
     e.stopPropagation(); // o card continua aberto por baixo, para aprovar ou reprovar em seguida
     if (e.target.id === 'rawModal' || e.target.closest('[data-close]')) closeRaw();
@@ -1568,9 +1648,10 @@ function bind() {
 
   document.addEventListener('keydown', (e) => {
     const rawOpen = !$('#rawModal').classList.contains('hidden');
+    if (e.key === 'Escape' && changesFor) return closeChanges();
     if (e.key === 'Escape' && rawOpen) return closeRaw();
     if (e.key === 'Escape') { closePopover(); closeProfileMenu(); closeCreateMenu(); closePrDialog(); admin.close(); return; }
-    if (!state.profile || !$('#prModal').classList.contains('hidden') || admin.isOpen() || rawOpen) return;
+    if (!state.profile || !$('#prModal').classList.contains('hidden') || admin.isOpen() || rawOpen || changesFor) return;
     if (e.target.closest('input, select, textarea') || e.ctrlKey || e.metaKey || e.altKey) return;
     const k = e.key.toLowerCase();
     if (k === 't') $('#todayBtn').click();
